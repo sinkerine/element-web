@@ -44,6 +44,16 @@ function event(content: IContent, sender = "@sender:example.org"): MatrixEvent {
 }
 
 describe("MediaCaption", () => {
+    it("should preserve file and audio items when editing a gallery caption", () => {
+        const itemtypes = ["m.image", "m.file", "m.audio"].map((itemtype) => ({
+            itemtype,
+            body: itemtype,
+            url: "mxc://server/item",
+        }));
+        const original = event({ msgtype: GALLERY_MSGTYPE, body: "secret", itemtypes });
+        const replacement = createMediaCaptionEditContent(textModel("secret v2"), original);
+        expect((replacement["m.new_content"] as IContent).itemtypes).toEqual(itemtypes);
+    });
     beforeEach(() => {
         vi.spyOn(SettingsStore, "getValue").mockImplementation(
             (setting) => setting === "MessageComposerInput.useMarkdown",

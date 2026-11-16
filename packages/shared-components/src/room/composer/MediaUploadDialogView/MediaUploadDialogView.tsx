@@ -7,22 +7,22 @@ Please see LICENSE in the repository root for full details.
 
 import React, { useId, useRef, type JSX, type ReactNode } from "react";
 import { Button, CheckboxInput, Form, IconButton, InlineField, Label, Text } from "@vector-im/compound-web";
-import { CloseIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { CloseIcon, DocumentIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
 import { type ViewModel, useViewModel } from "../../../core/viewmodel";
 import { useI18n } from "../../../core/i18n/i18nContext";
 import { Flex } from "../../../core/utils/Flex";
 import styles from "./MediaUploadDialogView.module.css";
 
-/** One image or video selected for upload, with a local preview URL. */
+/** One selected attachment and its optional local preview. */
 export interface MediaUploadItemSnapshot {
     id: string;
     fileName: string;
     /** Human-readable size, already formatted. */
     fileSize: string;
-    kind: "image" | "video";
-    /** Object URL owned by the view model. */
-    previewUrl: string;
+    kind: "image" | "video" | "audio" | "file";
+    /** Object URL owned by the view model; null for files without a preview. */
+    previewUrl: string | null;
 }
 
 /** State rendered by the media upload dialog body. */
@@ -82,33 +82,58 @@ export function MediaUploadDialogView({ vm, caption }: MediaUploadDialogViewProp
                 vm.onAddFiles(Array.from(event.dataTransfer.files));
             }}
         >
-            <ul className={styles.list} aria-label={_t("upload_media|selected_media")}>
+            <ul className={styles.list} aria-label={_t("upload_media|selected_files")}>
                 {items.map((item) => (
                     <li key={item.id}>
-                        <div className={styles.preview}>
-                            {item.kind === "image" ? (
-                                <img src={item.previewUrl} alt={item.fileName} />
-                            ) : (
-                                <video
-                                    src={item.previewUrl}
-                                    controls
-                                    preload="metadata"
-                                    muted
-                                    playsInline
-                                    aria-label={item.fileName}
-                                />
-                            )}
-                            <IconButton
-                                className={styles.remove}
-                                aria-label={_t("upload_media|remove_item", { name: item.fileName })}
-                                onClick={() => vm.onRemoveItem(item.id)}
-                            >
-                                <CloseIcon />
-                            </IconButton>
-                        </div>
-                        <Text size="sm" className={styles.fileName}>
-                            {item.fileName} · {item.fileSize}
-                        </Text>
+                        {item.kind === "file" ? (
+                            <Flex className={styles.fileRow} align="center" gap="var(--cpd-space-2x)">
+                                <DocumentIcon aria-hidden="true" />
+                                <Text size="sm" className={styles.fileName}>
+                                    {item.fileName} · {item.fileSize}
+                                </Text>
+                                <IconButton
+                                    aria-label={_t("upload_media|remove_item", { name: item.fileName })}
+                                    onClick={() => vm.onRemoveItem(item.id)}
+                                >
+                                    <CloseIcon />
+                                </IconButton>
+                            </Flex>
+                        ) : (
+                            <>
+                                <div className={styles.preview}>
+                                    {item.kind === "image" ? (
+                                        <img src={item.previewUrl ?? undefined} alt={item.fileName} />
+                                    ) : item.kind === "audio" ? (
+                                        <audio
+                                            className={styles.audio}
+                                            src={item.previewUrl ?? undefined}
+                                            controls
+                                            preload="metadata"
+                                            aria-label={item.fileName}
+                                        />
+                                    ) : (
+                                        <video
+                                            src={item.previewUrl ?? undefined}
+                                            controls
+                                            preload="metadata"
+                                            muted
+                                            playsInline
+                                            aria-label={item.fileName}
+                                        />
+                                    )}
+                                    <IconButton
+                                        className={styles.remove}
+                                        aria-label={_t("upload_media|remove_item", { name: item.fileName })}
+                                        onClick={() => vm.onRemoveItem(item.id)}
+                                    >
+                                        <CloseIcon />
+                                    </IconButton>
+                                </div>
+                                <Text size="sm" className={styles.fileName}>
+                                    {item.fileName} · {item.fileSize}
+                                </Text>
+                            </>
+                        )}
                     </li>
                 ))}
             </ul>
@@ -140,7 +165,6 @@ export function MediaUploadDialogView({ vm, caption }: MediaUploadDialogViewProp
                 type="file"
                 hidden
                 multiple
-                accept="image/*,video/*"
                 onChange={(event) => {
                     vm.onAddFiles(Array.from(event.currentTarget.files ?? []));
                     event.currentTarget.value = "";

@@ -74,6 +74,21 @@ describe("TextForEvent", () => {
         },
     );
 
+    it("should notify original names for an uncaptioned files-only gallery", () => {
+        const event = new MatrixEvent({
+            type: EventType.RoomMessage,
+            sender: "@alice:server",
+            content: {
+                msgtype: "dm.filament.gallery",
+                body: "",
+                itemtypes: [
+                    { itemtype: "m.file", body: "report.pdf", url: "mxc://server/pdf" },
+                    { itemtype: "m.audio", body: "1sec.ogg", url: "mxc://server/audio" },
+                ],
+            },
+        });
+        expect(textForEvent(event, mockClient)).toBe("@alice:server: report.pdf, 1sec.ogg");
+    });
     describe("getSenderName()", () => {
         it("Prefers sender.name", () => {
             expect(getSenderName({ sender: { name: "Alice" } } as MatrixEvent)).toBe("Alice");

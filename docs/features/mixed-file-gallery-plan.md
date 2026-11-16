@@ -2,6 +2,10 @@
 
 Status: **Finalized after required human input (user decisions D1 and D2, 2026-11-15).**
 
+Verification clarification (T1 supervisor ruling, 2026-11-15): AC5's obsolete string removal is checked with
+`git grep -n media_not_supported -- apps packages modules` (no matches). Historical plans retain their original
+descriptions, including the criterion's own wording; a repository-wide zero-match check is self-referential.
+
 Feature slug `mixed-file-gallery`, branch `melodic-fireant`, worktree
 `/home/sinkerine/.paseo/worktrees/0w88rorz/melodic-fireant`, base `refs/remotes/origin/develop` at `8cebe7cd01`.
 User request: "support gallery upload multiple files in one message also for non image/video file type, see if backend

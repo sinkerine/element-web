@@ -105,3 +105,25 @@ export const LimitExceeded: Story = {
         errors: ["Too many items to send as a group."],
     },
 };
+
+const document: MediaUploadItemSnapshot = {
+    id: "document",
+    kind: "file",
+    fileName: "Report.pdf",
+    fileSize: "44 B",
+    previewUrl: null,
+};
+export const SingleFile: Story = { args: { items: [document] } };
+export const MixedWithFiles: Story = {
+    decorators: [
+        (Story) => (
+            <div style={{ width: "calc(var(--cpd-space-1x) * 120)" }}>
+                <Story />
+            </div>
+        ),
+    ],
+    args: {
+        items: [image, document, { ...document, id: "notes", fileName: "Notes.txt", fileSize: "25 B" }],
+        canGroup: true,
+    },
+};

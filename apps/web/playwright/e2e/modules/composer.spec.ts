@@ -30,7 +30,10 @@ test.describe("Composer API", () => {
         await app.viewRoomById(room.roomId);
         await app.getComposer().getByRole("button", { name: "Attachment" }).click();
         await page.getByRole("menuitem", { name: "Example uploader" }).click({ noWaitAfter: true });
-        await page.locator(".mx_Dialog").getByRole("button", { name: "Upload" }).click();
+        await page
+            .getByRole("dialog", { name: "Send a file", exact: true })
+            .getByRole("button", { name: "Send", exact: true })
+            .click();
         // The timeline renders the uploaded file as a preview tile with its name and a download button
         const fileTile = page.getByRole("listitem").filter({ hasText: "testfile.txt" });
         await expect(fileTile.getByText("testfile.txt")).toBeVisible();

@@ -57,6 +57,23 @@ describe("MessageEventPreview", () => {
         });
     });
 
+    it("should preview original names for an uncaptioned files-only gallery", () => {
+        const event = mkEvent({
+            event: true,
+            user: userId,
+            type: "m.room.message",
+            content: {
+                msgtype: "dm.filament.gallery",
+                body: "",
+                itemtypes: [
+                    { itemtype: "m.file", body: "report.pdf", url: "mxc://server/pdf" },
+                    { itemtype: "m.audio", body: "1sec.ogg", url: "mxc://server/audio" },
+                ],
+            },
+        });
+        expect(preview.getTextFor(event)).toBe(`${userId}: report.pdf, 1sec.ogg`);
+        expect(preview.getTextFor(event, undefined, false, { textOnly: true })).toBe("report.pdf, 1sec.ogg");
+    });
     describe("getTextFor", () => {
         it("when called with an event with empty content should return null", () => {
             const event = mkEvent({

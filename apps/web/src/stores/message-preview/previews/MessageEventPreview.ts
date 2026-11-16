@@ -15,7 +15,7 @@ import { _t, sanitizeForTranslation } from "../../../languageHandler";
 import { getSenderName, isSelf, shouldPrefixMessagesIn } from "./utils";
 import { sanitizeHtmlText } from "../../../HtmlUtils";
 import { stripHTMLReply, stripPlainReply } from "../../../utils/Reply";
-import { getMediaCaption, isGalleryContent } from "../../../utils/MediaCaptionContent";
+import { getMediaCaption, isGalleryContent, getNonVisualGalleryFallbackText } from "../../../utils/MediaCaptionContent";
 
 export class MessageEventPreview implements Preview {
     public getTextFor(event: MatrixEvent, tagId?: TagID, isThread?: boolean, options?: PreviewOptions): string | null {
@@ -29,7 +29,7 @@ export class MessageEventPreview implements Preview {
         if (eventContent && isGalleryContent(eventContent) && !getMediaCaption(eventContent)) {
             eventContent = {
                 ...eventContent,
-                body: _t("event_preview|prefix|image"),
+                body: getNonVisualGalleryFallbackText(eventContent) ?? _t("event_preview|prefix|image"),
                 format: undefined,
                 formatted_body: undefined,
             };

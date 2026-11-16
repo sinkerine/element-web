@@ -12,7 +12,7 @@ import {
 } from "@element-hq/web-shared-components";
 
 import { _t } from "../../languageHandler";
-import { isGalleryItemFile, MAX_GALLERY_ITEMS } from "../../utils/MediaCaptionContent";
+import { galleryItemTypeForFile, MAX_GALLERY_ITEMS } from "../../utils/MediaCaptionContent";
 import { fileSize } from "../../utils/FileUtils";
 
 /** Files confirmed in the media dialog and the grouping choice. */
@@ -24,7 +24,7 @@ export interface MediaUploadDialogResult {
 
 /** Inputs and completion callback for the media dialog. */
 export interface MediaUploadDialogViewModelProps {
-    /** Initial images/videos, already size-checked by ContentMessages. */
+    /** Initial files, already size-checked by ContentMessages. */
     files: File[];
     isFileSizeAcceptable: (file: File) => boolean;
     onFinished: (confirmed: boolean, result?: MediaUploadDialogResult) => void;
@@ -40,7 +40,7 @@ export class MediaUploadDialogViewModel
     extends BaseViewModel<MediaUploadDialogSnapshot, MediaUploadDialogViewModelProps>
     implements MediaUploadDialogViewActions
 {
-    private entries: { id: string; file: File; previewUrl: string }[] = [];
+    private entries: { id: string; file: File; previewUrl: string | null }[] = [];
     private nextId = 0;
     private finished = false;
     private groupItems = true;
@@ -59,7 +59,9 @@ export class MediaUploadDialogViewModel
         this.append(props.files);
         this.update();
         this.disposables.track(() => {
-            this.entries.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+            this.entries.forEach(({ previewUrl }) => {
+                if (previewUrl) URL.revokeObjectURL(previewUrl);
+            });
             this.entries = [];
         });
     }
@@ -69,15 +71,16 @@ export class MediaUploadDialogViewModel
             ...files.map((file) => ({
                 id: String(this.nextId++),
                 file,
-                previewUrl: URL.createObjectURL(file),
+                previewUrl: galleryItemTypeForFile(file) === "m.file" ? null : URL.createObjectURL(file),
             })),
         );
     }
 
     public onRemoveItem = (id: string): void => {
+        if (this.finished) return;
         this.entries = this.entries.filter((entry) => {
             if (entry.id !== id) return true;
-            URL.revokeObjectURL(entry.previewUrl);
+            if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
             return false;
         });
         this.rejectionErrors = [];
@@ -86,22 +89,20 @@ export class MediaUploadDialogViewModel
     };
 
     public onGroupItemsChange = (groupItems: boolean): void => {
+        if (this.finished) return;
         this.groupItems = groupItems;
         this.update();
     };
 
     public onAddFiles = (files: File[]): void => {
+        if (this.finished) return;
         const accepted: File[] = [];
-        const unsupported: string[] = [];
         const tooLarge: string[] = [];
         for (const file of files) {
-            if (!isGalleryItemFile(file)) unsupported.push(file.name);
-            else if (!this.props.isFileSizeAcceptable(file)) tooLarge.push(file.name);
+            if (!this.props.isFileSizeAcceptable(file)) tooLarge.push(file.name);
             else accepted.push(file);
         }
         this.rejectionErrors = [];
-        if (unsupported.length)
-            this.rejectionErrors.push(_t("upload_file|media_not_supported", { fileNames: unsupported.join(", ") }));
         if (tooLarge.length)
             this.rejectionErrors.push(_t("upload_file|media_too_large", { fileNames: tooLarge.join(", ") }));
         this.append(accepted);
@@ -125,26 +126,38 @@ export class MediaUploadDialogViewModel
 
     private update(): void {
         const count = this.entries.length;
-        const images = this.entries.filter(({ file }) => file.type.startsWith("image/")).length;
+        const images = this.entries.filter(({ file }) => galleryItemTypeForFile(file) === "m.image").length;
+        const videos = this.entries.filter(({ file }) => galleryItemTypeForFile(file) === "m.video").length;
         const canGroup = count >= 2;
         const limitExceeded = canGroup && this.groupItems && count > MAX_GALLERY_ITEMS;
         const title =
             count === 1
                 ? images
                     ? _t("upload_file|media_title_image")
-                    : _t("upload_file|media_title_video")
+                    : videos
+                      ? _t("upload_file|media_title_video")
+                      : _t("upload_file|media_title_file")
                 : images === count
                   ? _t("upload_file|media_title_images", { count })
-                  : images === 0
+                  : videos === count
                     ? _t("upload_file|media_title_videos", { count })
-                    : _t("upload_file|media_title_items", { count });
+                    : images + videos === 0
+                      ? _t("upload_file|media_title_files", { count })
+                      : _t("upload_file|media_title_items", { count });
         this.snapshot.merge({
             title,
             items: this.entries.map(({ id, file, previewUrl }) => ({
                 id,
                 fileName: file.name,
                 fileSize: fileSize(file.size),
-                kind: file.type.startsWith("image/") ? "image" : "video",
+                kind:
+                    galleryItemTypeForFile(file) === "m.image"
+                        ? "image"
+                        : galleryItemTypeForFile(file) === "m.video"
+                          ? "video"
+                          : galleryItemTypeForFile(file) === "m.audio"
+                            ? "audio"
+                            : "file",
                 previewUrl,
             })),
             canGroup,

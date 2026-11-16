@@ -94,20 +94,36 @@ Please see LICENSE in the repository root for full details.
     font: var(--cpd-font-body-sm-regular);
 }
 
-/* Non-visual attachments remain available as compact rows. */
-.grid[data-count] .tile[data-kind="m.file"],
-.grid[data-count] .tile[data-kind="m.audio"] {
-    grid-column: span 6;
-    grid-row: auto;
-    min-height: 0;
-    aspect-ratio: auto;
+.files {
+    display: grid;
+    gap: var(--cpd-space-2x);
+    margin: var(--cpd-space-2x) 0 0;
+    padding: 0;
+    list-style: none;
 }
 
 .file {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
     gap: var(--cpd-space-2x);
     padding: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    border-radius: var(--cpd-space-2x);
     text-align: start;
     overflow-wrap: anywhere;
+}
+
+.fileDetails {
+    display: grid;
+}
+
+.audioName {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--cpd-color-text-primary);
+    font: var(--cpd-font-body-sm-regular);
+    text-align: start;
+    cursor: pointer;
 }
