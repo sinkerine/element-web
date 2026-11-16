@@ -6,6 +6,11 @@ Verification clarification (T1 supervisor ruling, 2026-11-15): AC5's obsolete st
 `git grep -n media_not_supported -- apps packages modules` (no matches). Historical plans retain their original
 descriptions, including the criterion's own wording; a repository-wide zero-match check is self-referential.
 
+User-approved baseline exception (E2E repair, 2026-11-15): “Correct this one stale baseline” authorizes only
+`apps/web/playwright/snapshots/timeline/timeline.spec.ts/spoiler-uncovered-linux.png` to include the Copy text action
+already present at pre-feature base `8cebe7cd01`. The original valid spoiler fixture and all behavior assertions remain.
+All other baseline byte-identity requirements still apply; the original plan wording below is retained for context.
+
 Feature slug `mixed-file-gallery`, branch `melodic-fireant`, worktree
 `/home/sinkerine/.paseo/worktrees/0w88rorz/melodic-fireant`, base `refs/remotes/origin/develop` at `8cebe7cd01`.
 User request: "support gallery upload multiple files in one message also for non image/video file type, see if backend
