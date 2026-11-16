@@ -947,46 +947,89 @@ test.describe("Timeline", () => {
     test.describe("message sending", { tag: ["@no-firefox", "@no-webkit"] }, () => {
         const MESSAGE = "Hello world";
         const reply = "Reply";
-        const viewRoomSendMessageAndSetupReply = async (page: Page, app: ElementAppPage, roomId: string) => {
-            // View room
-            await app.viewRoomById(roomId);
+        const sentTextEvent = (app: ElementAppPage, roomId: string, text: string) =>
+            app.client.evaluate(
+                (client, { roomId, text }) => {
+                    const event = client
+                        .getRoom(roomId)!
+                        .getLiveTimeline()
+                        .getEvents()
+                        .find((event) => {
+                            const body = event.getContent().body;
+                            return (
+                                event.status === null &&
+                                event.getId()?.startsWith("$") &&
+                                event.getType() === "m.room.message" &&
+                                typeof body === "string" &&
+                                (body.trim() === text || body.trim().endsWith(`\n\n${text}`))
+                            );
+                        });
+                    return event ? { id: event.getId()!, content: event.getContent() } : null;
+                },
+                { roomId, text },
+            );
+        const assertReplyMetadata = async (
+            app: ElementAppPage,
+            roomId: string,
+            text: string,
+            parentId: string,
+        ): Promise<string> => {
+            await expect.poll(async () => (await sentTextEvent(app, roomId, text))?.id).toMatch(/^\$/);
+            const event = await sentTextEvent(app, roomId, text);
+            expect(event!.content["m.relates_to"]?.["m.in_reply_to"]?.event_id).toBe(parentId);
+            return event!.id;
+        };
+        const eventTile = (page: Page, eventId: string): Locator =>
+            page
+                .locator(".mx_RoomView_body")
+                .getByTestId("event-tile")
+                .and(page.locator(`[data-event-id=${JSON.stringify(eventId)}]`));
 
-            // Send a message
+        const clickButtonReply = async (
+            page: Page,
+            app: ElementAppPage,
+            roomId: string,
+            text: string,
+        ): Promise<string> => {
+            await expect.poll(async () => (await sentTextEvent(app, roomId, text))?.id).toMatch(/^\$/);
+            const target = await sentTextEvent(app, roomId, text);
+            const composer = app.getComposerField();
+            // Finish the preceding send/reset before starting a new reply transaction.
+            await expect(composer).toBeEmpty();
+            await expect(composer).toBeFocused();
+            await expect(app.getComposer().locator(".mx_ReplyPreview")).toHaveCount(0);
+            const tile = eventTile(page, target!.id);
+            await expect(tile.getByTestId("event-tile-slot-body").getByText(text, { exact: true })).toBeVisible();
+            await page.getByRole("button", { name: "User menu", exact: true }).hover();
+            await tile.getByTestId("event-tile-slot-body").hover();
+            await tile.getByRole("button", { name: "Reply", exact: true }).click();
+            const preview = app.getComposer().locator(".mx_ReplyPreview");
+            await expect(preview.getByRole("link")).toHaveAttribute("href", expect.stringContaining(target!.id));
+            await expect(preview.getByTestId("reply-tile-body").getByText(text, { exact: true })).toBeVisible();
+            await expect(composer).toHaveAttribute("aria-label", "Send an unencrypted reply…");
+            await expect(composer).toBeFocused();
+            return target!.id;
+        };
+        const viewRoomSendMessageAndSetupReply = async (
+            page: Page,
+            app: ElementAppPage,
+            roomId: string,
+        ): Promise<string> => {
+            await app.viewRoomById(roomId);
             const composer = app.getComposerField();
             await composer.fill(MESSAGE);
             await composer.press("Enter");
-
-            // Reply to the message
-            const lastTile = getEventTilesWithBodies(page).last();
-            await expect(lastTile.getByText(MESSAGE)).toBeVisible();
-            await lastTile.getByTestId("event-tile-slot-body").hover();
-            const replyButton = lastTile.getByRole("button", { name: "Reply", exact: true });
-            await expect(replyButton).toBeVisible();
-            await replyButton.click();
-        };
-
-        // For clicking the reply button on the last line
-        const clickButtonReply = async (page: Page): Promise<void> => {
-            const lastTile = getEventTilesWithBodies(page).last();
-            const status = lastTile.getByRole("status");
-            if (await status.count()) {
-                await expect(status).toHaveAccessibleName("Your message was sent");
-            }
-
-            const replyButton = lastTile.getByRole("button", { name: "Reply", exact: true });
-            await page.mouse.move(0, 0);
-            await lastTile.getByTestId("event-tile-slot-body").hover();
-            await expect(replyButton).toBeVisible();
-            await replyButton.click();
+            return clickButtonReply(page, app, roomId, MESSAGE);
         };
 
         test("can reply with a text message", async ({ page, app, room }) => {
-            await viewRoomSendMessageAndSetupReply(page, app, room.roomId);
+            const rootId = await viewRoomSendMessageAndSetupReply(page, app, room.roomId);
 
             await app.getComposerField().fill(reply);
             await app.getComposerField().press("Enter");
 
-            const eventTileLine = page.locator(".mx_RoomView_body .mx_EventTile").last().locator(".mx_EventTile_line");
+            const replyId = await assertReplyMetadata(app, room.roomId, reply, rootId);
+            const eventTileLine = eventTile(page, replyId).locator(".mx_EventTile_line");
             await expect(eventTileLine.getByTestId("reply-tile-body").getByText(MESSAGE)).toBeVisible();
             await expect(eventTileLine.getByText(reply)).toHaveCount(1);
         });
@@ -1078,30 +1121,37 @@ test.describe("Timeline", () => {
             ).toBeVisible();
 
             // Have bot send MESSAGE to roomId
-            await bot.sendMessage(room.roomId, MESSAGE);
+            const { event_id: rootId } = await bot.sendMessage(room.roomId, MESSAGE);
 
             // Assert that MESSAGE is found
             await expect(page.getByText(MESSAGE)).toBeVisible();
 
             // Reply to the message
-            await clickButtonReply(page);
+            expect(await clickButtonReply(page, app, room.roomId, MESSAGE)).toBe(rootId);
             await app.getComposerField().fill(reply);
             await app.getComposerField().press("Enter");
 
             // Make sure 'reply' was sent
             await expect(page.locator(".mx_RoomView_body .mx_EventTile").last().getByText(reply)).toBeVisible();
 
+            const firstReplyId = await assertReplyMetadata(app, room.roomId, reply, rootId);
+            await expect(
+                eventTile(page, firstReplyId).getByTestId("reply-tile-body").getByText(MESSAGE, { exact: true }),
+            ).toBeVisible();
+
             // Reply again to create a replyChain
-            await clickButtonReply(page);
+            expect(await clickButtonReply(page, app, room.roomId, reply)).toBe(firstReplyId);
             await app.getComposerField().fill(reply2);
             await app.getComposerField().press("Enter");
 
-            // Assert that 'reply2' was sent
-            await expect(page.locator(".mx_RoomView_body .mx_EventTile").last().getByText(reply2)).toBeVisible();
+            const secondReplyId = await assertReplyMetadata(app, room.roomId, reply2, firstReplyId);
+            const replyTile = eventTile(page, secondReplyId);
+            await expect(replyTile.getByTestId("reply-tile-body").getByText(reply, { exact: true })).toBeVisible();
 
-            await expect(page.locator(".mx_EventTile").last().getByRole("status")).toHaveAccessibleName(
-                "Your message was sent",
-            );
+            // Assert that 'reply2' was sent
+            await expect(replyTile.getByText(reply2)).toBeVisible();
+
+            await expect(replyTile.getByRole("status")).toHaveAccessibleName("Your message was sent");
 
             // Exclude timestamp and read marker from snapshot
             const screenshotOptions = {
@@ -1120,23 +1170,17 @@ test.describe("Timeline", () => {
             // Take a snapshot on IRC layout
             // Note that because zero margin is applied to mx_ReplyChain, the left borders of two mx_ReplyChain
             // components may seem to be connected to one.
-            await expect(page.locator(".mx_EventTile").last()).toMatchScreenshot(
-                "event-tile-reply-chains-irc-layout.png",
-                screenshotOptions,
-            );
+            await expect(replyTile).toMatchScreenshot("event-tile-reply-chains-irc-layout.png", screenshotOptions);
 
             await app.settings.setValue("layout", null, SettingLevel.DEVICE, Layout.Group);
 
             // Take a snapshot on modern layout
-            await expect(page.locator(".mx_EventTile").last()).toMatchScreenshot(
-                "event-tile-reply-chains-irc-modern.png",
-                screenshotOptions,
-            );
+            await expect(replyTile).toMatchScreenshot("event-tile-reply-chains-irc-modern.png", screenshotOptions);
 
             await app.settings.setValue("useCompactLayout", null, SettingLevel.DEVICE, true);
 
             // Take a snapshot on compact modern layout
-            await expect(page.locator(".mx_EventTile").last()).toMatchScreenshot(
+            await expect(replyTile).toMatchScreenshot(
                 "event-tile-reply-chains-compact-modern-layout.png",
                 screenshotOptions,
             );
@@ -1144,10 +1188,7 @@ test.describe("Timeline", () => {
             await app.settings.setValue("layout", null, SettingLevel.DEVICE, Layout.Bubble);
 
             // Take a snapshot on bubble layout
-            await expect(page.locator(".mx_EventTile").last()).toMatchScreenshot(
-                "event-tile-reply-chains-bubble-layout.png",
-                screenshotOptions,
-            );
+            await expect(replyTile).toMatchScreenshot("event-tile-reply-chains-bubble-layout.png", screenshotOptions);
         });
 
         test(
@@ -1202,7 +1243,7 @@ test.describe("Timeline", () => {
                 ).toBeVisible();
 
                 // Reply to the message
-                await clickButtonReply(page);
+                await clickButtonReply(page, app, testRoomId, LONG_STRING);
                 await app.getComposerField().fill(reply);
                 await app.getComposerField().press("Enter");
 

@@ -449,11 +449,27 @@ test.describe("Threads", () => {
             let textbox = locator.getByRole("textbox", { name: "Send an unencrypted message…" });
             await textbox.fill("Hello Mr. Bot");
             await textbox.press("Enter");
-            // Wait for message to send, get its ID and save as @threadId
-            const threadId = await locator
-                .locator(".mx_EventTile[data-scroll-tokens]")
-                .filter({ hasText: "Hello Mr. Bot" })
-                .getAttribute("data-scroll-tokens");
+            const rootEventId = () =>
+                app.client.evaluate(
+                    (client, id) =>
+                        client
+                            .getRoom(id)!
+                            .getLiveTimeline()
+                            .getEvents()
+                            .find(
+                                (event) =>
+                                    event.getSender() === client.getUserId() &&
+                                    event.status === null &&
+                                    event.getId()?.startsWith("$") &&
+                                    event.getContent().body === "Hello Mr. Bot",
+                            )
+                            ?.getId(),
+                    roomId,
+                );
+            await expect.poll(rootEventId).toMatch(/^\$/);
+            const threadId = (await rootEventId())!;
+            await expect(textbox).toBeEmpty();
+            await expect(textbox).toBeFocused();
 
             // Bot starts thread
             await bot.sendMessage(roomId, "Hello there", threadId);
@@ -477,20 +493,66 @@ test.describe("Threads", () => {
                 timeout: 10000,
             });
 
-            // User replies to the location
+            const threadEvents = () =>
+                app.client.evaluate(
+                    (client, { roomId, threadId }) =>
+                        client
+                            .getRoom(roomId)!
+                            .getThread(threadId)
+                            ?.events.filter(
+                                (event) =>
+                                    event.getSender() === client.getUserId() &&
+                                    event.status === null &&
+                                    event.getId()?.startsWith("$"),
+                            )
+                            .map((event) => ({ id: event.getId()!, content: event.getContent() })) ?? [],
+                    { roomId, threadId },
+                );
+            await expect
+                .poll(async () => (await threadEvents()).find((event) => event.content.msgtype === "m.location")?.id)
+                .toMatch(/^\$/);
+            const locationId = (await threadEvents()).find((event) => event.content.msgtype === "m.location")!.id;
             locator = page.locator(".mx_ThreadView");
-            await locator.locator(".mx_EventTile").last().hover();
-            await locator.locator(".mx_EventTile").last().getByRole("button", { name: "Reply" }).click();
+            const locationTile = locator
+                .getByTestId("event-tile")
+                .and(page.locator(`[data-event-id=${JSON.stringify(locationId)}]`));
+            await expect(app.getComposerField(true)).toBeEmpty();
+            await page.getByTestId("right-panel").getByRole("heading", { name: "Thread", exact: true }).hover();
+            await locationTile.getByTestId("event-tile-slot-body").hover();
+            await locationTile.getByRole("button", { name: "Reply", exact: true }).click();
+            const preview = app.getComposer(true).locator(".mx_ReplyPreview");
+            const previewLink = preview.getByRole("link").and(page.locator(`[href*=${JSON.stringify(locationId)}]`));
+            await expect(previewLink).toHaveAttribute("href", expect.stringContaining(locationId));
+            await expect(preview.getByTestId("reply-tile-body").locator(".mx_Map")).toHaveAttribute(
+                "id",
+                expect.stringContaining(locationId),
+            );
             textbox = locator.getByRole("textbox", { name: "Reply to unencrypted thread…" });
+            await expect(textbox).toBeFocused();
             await textbox.fill("Please come here");
             await textbox.press("Enter");
-            // Wait until the reply is sent
-            await expect(locator.locator(".mx_EventTile").last().getByRole("status")).toHaveAccessibleName(
-                "Your message was sent",
+            const sentReply = async () =>
+                (await threadEvents()).find((event) => event.content.body?.trim().endsWith("Please come here"));
+            await expect.poll(async () => (await sentReply())?.id).toMatch(/^\$/);
+            const replyEvent = (await sentReply())!;
+            expect(replyEvent.content["m.relates_to"]?.["m.in_reply_to"]?.event_id).toBe(locationId);
+            expect(replyEvent.content["m.relates_to"]).toMatchObject({ rel_type: "m.thread", event_id: threadId });
+            const replyTile = locator
+                .getByTestId("event-tile")
+                .and(page.locator(`[data-event-id=${JSON.stringify(replyEvent.id)}]`));
+            await expect(replyTile.getByRole("status")).toHaveAccessibleName("Your message was sent");
+            await expect(replyTile.getByTestId("reply-tile-body").locator(".mx_Map")).toHaveAttribute(
+                "id",
+                expect.stringContaining(locationId),
             );
-
+            textbox = app.getComposerField(true);
+            await expect(textbox).toBeEmpty();
+            await expect(textbox).toBeFocused();
+            await expect(preview).toHaveCount(0);
             await expect(page.getByRole("button", { name: "Your messages in this thread" })).toBeVisible();
-
+            // Park the real pointer outside the screenshot's timeline before observing its unhovered state.
+            await page.getByTestId("right-panel").getByRole("heading", { name: "Thread", exact: true }).hover();
+            await expect(locator.getByTestId("event-tile-slot-actionBar")).toHaveCount(0);
             // Take a snapshot of reply to the shared location
             await page.addStyleTag({ content: css });
             await expect(page.locator(".mx_ThreadView")).toMatchScreenshot("Reply_to_the_location_on_ThreadView.png");
