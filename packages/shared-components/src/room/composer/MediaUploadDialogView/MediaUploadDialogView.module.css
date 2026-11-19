@@ -40,3 +40,17 @@ Please see LICENSE in the repository root for full details.
 .fileName {
     overflow-wrap: anywhere;
 }
+
+.fileRow {
+    padding: var(--cpd-space-2x);
+    background: var(--cpd-color-bg-subtle-secondary);
+    border-radius: var(--cpd-space-2x);
+}
+
+.fileRow .fileName {
+    flex: 1;
+}
+
+.audio {
+    width: 100%;
+}

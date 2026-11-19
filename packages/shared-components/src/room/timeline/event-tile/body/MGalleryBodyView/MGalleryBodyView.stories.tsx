@@ -34,6 +34,7 @@ const items: MGalleryItemSnapshot[] = Array.from({ length: 8 }, (_, index) => ({
     blurhashUrl: null,
     isAnimated: false,
     error: false,
+    downloading: false,
 }));
 
 function GalleryStory({
@@ -41,9 +42,16 @@ function GalleryStory({
     onShowMediaClick,
     onItemLoad,
     onItemError,
+    onDownloadClick,
     ...snapshot
 }: MGalleryBodyViewSnapshot & MGalleryBodyViewActions): JSX.Element {
-    const vm = useMockedViewModel(snapshot, { onItemClick, onShowMediaClick, onItemLoad, onItemError });
+    const vm = useMockedViewModel(snapshot, {
+        onItemClick,
+        onShowMediaClick,
+        onItemLoad,
+        onItemError,
+        onDownloadClick,
+    });
     return <MGalleryBodyView vm={vm} />;
 }
 
@@ -59,6 +67,7 @@ const meta = {
         onShowMediaClick: fn(),
         onItemLoad: fn(),
         onItemError: fn(),
+        onDownloadClick: fn(),
     },
 } satisfies Meta<typeof GalleryStory>;
 export default meta;
@@ -84,4 +93,10 @@ export const Mixed: Story = {
             { ...items[3], itemtype: "m.audio", fileName: "Audio.ogg" },
         ],
     },
+};
+
+export const FilesOnly: Story = { args: { items: Mixed.args!.items!.slice(2) } };
+export const MixedHidden: Story = { args: { items: Mixed.args!.items!, mediaVisible: false } };
+export const Downloading: Story = {
+    args: { items: Mixed.args!.items!.slice(2).map((item) => ({ ...item, downloading: true })) },
 };

@@ -54,10 +54,25 @@ function setup(overrides: Partial<MediaUploadDialogViewSnapshot> = {}) {
 }
 
 describe("MediaUploadDialogView", () => {
+    it("should render audio controls and document rows without file previews", () => {
+        const { container } = setup({
+            items: [
+                { id: "audio", kind: "audio", fileName: "sound.ogg", fileSize: "3 KB", previewUrl: "blob:audio" },
+                { id: "file", kind: "file", fileName: "report.pdf", fileSize: "44 B", previewUrl: null },
+            ],
+        });
+        expect(screen.getByLabelText("sound.ogg")).toHaveProperty("tagName", "AUDIO");
+        expect(screen.getByLabelText("sound.ogg")).toHaveAttribute("controls");
+        const row = screen.getByText("report.pdf · 44 B").closest("li")!;
+        expect(row.querySelector("img, video, audio")).toBeNull();
+        expect(row.querySelector("svg")).not.toBeNull();
+        expect(screen.getByRole("button", { name: "Remove report.pdf" })).toBeVisible();
+        expect(container.querySelector('input[type="file"]')).not.toHaveAttribute("accept");
+    });
     it.each(items)("should render a title-free $kind preview with its name and size", (item) => {
         setup({ items: [item], canGroup: false });
         expect(screen.queryByRole("heading")).not.toBeInTheDocument();
-        expect(screen.getByRole("list", { name: "Selected media" })).toBeVisible();
+        expect(screen.getByRole("list", { name: "Selected files" })).toBeVisible();
         expect(screen.getAllByRole("listitem")).toHaveLength(1);
         expect(screen.getByText(`${item.fileName} · ${item.fileSize}`)).toBeVisible();
         const preview =
@@ -93,7 +108,7 @@ describe("MediaUploadDialogView", () => {
     it("should open Add and forward unfiltered files, resetting for repeated selections", async () => {
         const { vm, container } = setup();
         const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-        expect(input).toHaveAttribute("accept", "image/*,video/*");
+        expect(input).not.toHaveAttribute("accept");
         expect(input).toHaveAttribute("multiple");
         const click = vi.spyOn(input, "click");
         await userEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -112,7 +127,7 @@ describe("MediaUploadDialogView", () => {
 
     it("should handle file drags and drops without browser defaults or propagation", () => {
         const { vm } = setup();
-        const root = screen.getByRole("list", { name: "Selected media" }).parentElement!;
+        const root = screen.getByRole("list", { name: "Selected files" }).parentElement!;
         const files = [new File(["text"], "notes.txt", { type: "text/plain" })];
         const parentDrop = vi.fn();
         document.addEventListener("drop", parentDrop);

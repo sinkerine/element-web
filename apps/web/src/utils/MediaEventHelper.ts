@@ -10,7 +10,12 @@ import { MatrixEvent, EventType, MsgType } from "matrix-js-sdk/src/matrix";
 import { type ImageContent, type MediaEventContent } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
-import { galleryItemToMediaContent, getMediaCaption, isGalleryContent } from "./MediaCaptionContent";
+import {
+    galleryItemToMediaContent,
+    getMediaCaption,
+    isGalleryContent,
+    isVisualGalleryItemType,
+} from "./MediaCaptionContent";
 import { LazyValue } from "./LazyValue";
 import { type Media, mediaFromContent } from "../customisations/Media";
 import { decryptFile } from "./DecryptFile";
@@ -180,7 +185,7 @@ export class MediaEventHelper implements IDestroyable {
         if (event.isRedacted()) return false;
         const content = event.getContent();
         const hideTypes: string[] = [MsgType.Video, MsgType.Image];
-        if (isGalleryContent(content)) return true;
+        if (isGalleryContent(content)) return content.itemtypes.some((item) => isVisualGalleryItemType(item.itemtype));
         if (hideTypes.includes(content.msgtype!)) return true;
         return false;
     }

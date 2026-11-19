@@ -3876,7 +3876,11 @@
         "error_some_files_too_large": "Some files are <b>too large</b> to be uploaded. The file size limit is %(limit)s.",
         "error_title": "Upload Error",
         "gallery_limit": "You can send up to %(count)s attachments in one message. Remove some attachments or send them separately.",
-        "media_not_supported": "Only images and videos can be added here. Skipped: %(fileNames)s",
+        "media_title_file": "Send a file",
+        "media_title_files": {
+            "one": "%(count)s files selected",
+            "other": "%(count)s files selected"
+        },
         "media_title_image": "Send an image",
         "media_title_images": {
             "one": "%(count)s images selected",

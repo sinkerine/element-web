@@ -61,9 +61,28 @@ Notes:
 ## Running e2e tests
 
 Specs live in `apps/web/playwright/e2e`. See [docs/playwright.md](./docs/playwright.md) for the full guide.
+The agent runs E2E tests when a feature is first added, including required repairs and reruns.
+Future pushes and deployments of an existing feature do not require rerunning E2E tests.
+Existing unit tests must still be run.
+
+Browser E2E uses one Playwright worker with isolated testcontainer homeserver state and browser profiles.
+The claim covers prerequisite builds, the web server, Chromium, homeserver containers, and teardown.
+Acquire the shared build lock before qex admission when the command uses shared build outputs.
+
+```qex-e2e web-chrome
+{
+  "resources": {
+    "cpu": 4,
+    "mem": "16GiB"
+  },
+  "timeout": "60m"
+}
+```
 
 ```sh
-cd apps/web && pnpm test:playwright playwright/e2e/<spec>.spec.ts --project=Chrome
+agent-job estimates --cwd "$PWD"
+agent-job run --e2e web-chrome --cwd "$PWD" -- \
+    pnpm --dir apps/web test:playwright playwright/e2e/<spec>.spec.ts --project=Chrome --workers=1
 ```
 
 - Requires a container runtime (Docker/Podman/Colima) for the homeserver testcontainers.
@@ -88,6 +107,27 @@ Updated baselines are part of the diff and must be reviewed, not accepted blindl
 - Unrelated files changing baselines is a signal in itself — if a screenshot moved for a component you did not
   touch, find out why rather than committing it.
 - Never regenerate baselines to make a failing test pass. A diff you cannot explain is a bug in the change.
+
+## Scratch paths
+
+For the mixed-file-gallery run, use `$SCRATCH` for Playwright output, the Nx cache and E2E reports:
+
+```sh
+SCRATCH="${XDG_CACHE_HOME:-$HOME/.cache}/dev-scratch/element-web/melodic-fireant"
+mkdir -p "$SCRATCH/playwright" "$SCRATCH/nx-cache" "$SCRATCH/e2e-reports"
+export NX_CACHE_DIRECTORY="$SCRATCH/nx-cache"
+```
+
+Pass `--output="$SCRATCH/playwright/test-results"` to Playwright and direct any generated report to
+`$SCRATCH/e2e-reports`. At teardown, copy evidence to this run's directory before removing only this run's scratch
+subdirectory:
+
+```sh
+RUN="/home/sinkerine/dev/element-web/.git/worktrees/melodic-fireant/e2e-feature/mixed-file-gallery"
+mkdir -p "$RUN/evidence"
+cp -a "$SCRATCH/playwright" "$SCRATCH/e2e-reports" "$RUN/evidence/"
+rm -rf "$SCRATCH"
+```
 
 ## Feature defaults
 

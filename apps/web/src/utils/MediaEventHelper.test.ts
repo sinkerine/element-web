@@ -47,6 +47,22 @@ describe("MediaEventHelper", () => {
     });
 
     describe("gallery items", () => {
+        it.each([false, true])("should hide only galleries with visuals (visual=%s)", (visual) => {
+            const itemtypes = [
+                { itemtype: "m.file", body: "report.pdf", url: "mxc://server/pdf" },
+                { itemtype: "m.audio", body: "sound.ogg", url: "mxc://server/audio" },
+            ];
+            if (visual) itemtypes.push({ itemtype: "m.image", body: "photo.png", url: "mxc://server/image" });
+            const event = new MatrixEvent({
+                type: "m.room.message",
+                content: {
+                    msgtype: GALLERY_MSGTYPE,
+                    body: "",
+                    itemtypes,
+                },
+            });
+            expect(MediaEventHelper.canHide(event)).toBe(visual);
+        });
         afterEach(() => {
             vi.restoreAllMocks();
         });

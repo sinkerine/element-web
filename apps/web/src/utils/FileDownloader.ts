@@ -20,6 +20,8 @@ type DownloadOptions = {
     name: string;
     autoDownload?: boolean;
     opts?: typeof DEFAULT_STYLES;
+    /** Suppress the download if its owner is cancelled before the iframe is ready. */
+    signal?: AbortSignal;
 };
 
 // set up the iframe as a singleton so we don't have to figure out destruction of it down the line.
@@ -80,9 +82,17 @@ export class FileDownloader {
         return iframe;
     }
 
-    public async download({ blob, name, autoDownload = true, opts = DEFAULT_STYLES }: DownloadOptions): Promise<void> {
+    public async download({
+        blob,
+        name,
+        autoDownload = true,
+        opts = DEFAULT_STYLES,
+        signal,
+    }: DownloadOptions): Promise<void> {
+        if (signal?.aborted) return;
         const iframe = this.iframe; // get the iframe first just in case we need to await onload
         if (this.onLoadPromise) await this.onLoadPromise;
+        if (signal?.aborted) return;
         iframe.contentWindow?.postMessage(
             {
                 ...opts,

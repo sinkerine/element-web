@@ -256,6 +256,141 @@ describe("ContentMessages", () => {
                 },
             );
 
+            it.each([false, true])(
+                "should send original mixed files with metadata (encrypted=%s)",
+                async (encrypted) => {
+                    vi.spyOn(client.getCrypto()!, "isEncryptionEnabledInRoom").mockResolvedValue(encrypted);
+                    vi.mocked(encrypt.encryptAttachment).mockResolvedValue({
+                        data: new ArrayBuffer(4),
+                        info: {} as IEncryptedFile,
+                    });
+                    vi.spyOn(document, "createElement").mockImplementation((tag) => {
+                        const element = createElement(tag);
+                        if (tag === "audio") {
+                            Object.defineProperty(element, "duration", { value: 1 });
+                            Object.defineProperty(element, "src", {
+                                set() {
+                                    element.onloadedmetadata!(new Event("loadedmetadata"));
+                                },
+                            });
+                        }
+                        return element;
+                    });
+                    const mixed = [
+                        files[0],
+                        new File(["pdf"], "report.pdf", { type: "application/pdf" }),
+                        new File(["ogg"], "1sec.ogg", { type: "audio/ogg" }),
+                        new File(["x"], "noext"),
+                    ];
+                    expect(await contentMessages.sendGalleryToRoom(mixed, roomId, undefined, client, undefined)).toBe(
+                        true,
+                    );
+                    expect(client.sendMessage).toHaveBeenCalledOnce();
+                    const sent = vi.mocked(client.sendMessage).mock.calls[0][2] as unknown as {
+                        itemtypes: {
+                            itemtype: string;
+                            body: string;
+                            info: Record<string, unknown>;
+                            url?: string;
+                            file?: unknown;
+                        }[];
+                    };
+                    expect(sent.itemtypes.map((item) => item.itemtype)).toEqual([
+                        "m.image",
+                        "m.file",
+                        "m.audio",
+                        "m.file",
+                    ]);
+                    expect(sent.itemtypes.map((item) => item.body)).toEqual(mixed.map((file) => file.name));
+                    expect(sent.itemtypes.map((item) => item.info.size)).toEqual(mixed.map((file) => file.size));
+                    expect(sent.itemtypes[2].info.duration).toBe(1000);
+                    expect(sent.itemtypes[3].info).not.toHaveProperty("mimetype");
+                    for (const item of sent.itemtypes) {
+                        expect(item[encrypted ? "file" : "url"]).toBeDefined();
+                        expect(item[encrypted ? "url" : "file"]).toBeUndefined();
+                    }
+                    const uploaded = vi.mocked(client.uploadContent).mock.calls.map(([file]) => file);
+                    if (encrypted) {
+                        expect(uploaded.every((file) => file instanceof Blob && !mixed.includes(file as File))).toBe(
+                            true,
+                        );
+                        expect(
+                            vi
+                                .mocked(client.uploadContent)
+                                .mock.calls.every(([, options]) => options?.type === "application/octet-stream"),
+                        ).toBe(true);
+                    } else expect(uploaded.filter((file) => mixed.includes(file as File))).toEqual(mixed);
+                },
+            );
+
+            it.each(["image", "video", "audio"])(
+                "should fall back to a file after %s processing fails",
+                async (kind) => {
+                    vi.mocked(BlurhashEncoder.instance.getBlurhash).mockRejectedValue(new Error("bad image"));
+                    vi.spyOn(document, "createElement").mockImplementation((tag) => {
+                        const element = createElement(tag);
+                        if (tag === "audio")
+                            Object.defineProperty(element, "src", {
+                                set() {
+                                    element.onerror!(new Event("error"));
+                                },
+                            });
+                        if (tag === "video") {
+                            (element as HTMLVideoElement).load = vi.fn();
+                            (element as HTMLVideoElement).play = vi.fn(async () => {
+                                element.onerror!(new Event("error"));
+                            });
+                        }
+                        return element;
+                    });
+                    expect(
+                        await contentMessages.sendGalleryToRoom(
+                            [new File(["bad"], "bad", { type: `${kind}/broken` }), new File(["pdf"], "report.pdf")],
+                            roomId,
+                            undefined,
+                            client,
+                            undefined,
+                        ),
+                    ).toBe(true);
+                    expect(client.sendMessage).toHaveBeenCalledWith(
+                        roomId,
+                        null,
+                        expect.objectContaining({
+                            itemtypes: [
+                                expect.objectContaining({ itemtype: "m.file" }),
+                                expect.objectContaining({ itemtype: "m.file" }),
+                            ],
+                        }),
+                    );
+                },
+            );
+
+            it.each([false, true])(
+                "should fail or cancel mixed uploads without partial events and allow retry (cancel=%s)",
+                async (cancel) => {
+                    const modal = vi.spyOn(Modal, "createDialog");
+                    const mixed = [new File(["one"], "one.txt"), new File(["pdf"], "report.pdf")];
+                    let index = 0;
+                    vi.mocked(client.uploadContent).mockImplementation(async () => {
+                        if (++index === 2) {
+                            if (cancel) contentMessages.cancelUpload(contentMessages.getCurrentUploads()[0]);
+                            throw new HTTPError("failure", 500);
+                        }
+                        return { content_uri: "mxc://server/file" };
+                    });
+                    expect(await contentMessages.sendGalleryToRoom(mixed, roomId, undefined, client, undefined)).toBe(
+                        false,
+                    );
+                    expect(client.sendMessage).not.toHaveBeenCalled();
+                    if (cancel) expect(modal).not.toHaveBeenCalled();
+                    else expect(modal).toHaveBeenCalledWith(ErrorDialog, expect.anything());
+                    vi.mocked(client.uploadContent).mockResolvedValue({ content_uri: "mxc://server/file" });
+                    expect(await contentMessages.sendGalleryToRoom(mixed, roomId, undefined, client, undefined)).toBe(
+                        true,
+                    );
+                },
+            );
+
             it("should upload video metadata and thumbnail in a mixed gallery", async () => {
                 vi.spyOn(document, "createElement").mockImplementation((tagName) => {
                     const element = createElement(tagName);
@@ -377,15 +512,6 @@ describe("ContentMessages", () => {
                 expect(
                     await contentMessages.sendGalleryToRoom(
                         Array(61).fill(files[0]),
-                        roomId,
-                        undefined,
-                        client,
-                        undefined,
-                    ),
-                ).toBe(false);
-                expect(
-                    await contentMessages.sendGalleryToRoom(
-                        [new File(["text"], "a.txt"), files[0]],
                         roomId,
                         undefined,
                         client,
@@ -848,7 +974,7 @@ describe("sendContentListToRoom analytics", () => {
         trackEvent = vi.spyOn(PosthogAnalytics.instance, "trackEvent").mockImplementation(() => {});
         // Confirm the complete selection as separate events.
         vi.spyOn(Modal, "createDialog").mockImplementation((component: unknown, ...rest: any[]) => {
-            if (component === UploadConfirmDialog || component === MediaUploadDialog) {
+            if (component === MediaUploadDialog) {
                 return {
                     finished: Promise.resolve([
                         true,
@@ -901,7 +1027,7 @@ describe("sendContentListToRoom analytics", () => {
 
     it("tracks AttachmentCancel when the user cancels at the confirmation dialog", async () => {
         vi.spyOn(Modal, "createDialog").mockImplementation((component: unknown) => {
-            if (component === UploadConfirmDialog) {
+            if (component === MediaUploadDialog) {
                 return { finished: Promise.resolve([false, false]) } as any;
             }
             return { finished: new Promise(() => {}), close: vi.fn() } as any;
@@ -960,7 +1086,7 @@ describe("sendContentListToRoom captions", () => {
     it.each([
         { types: ["image/png", "video/mp4"], grouped: true, gallery: true },
         { types: ["image/png", "image/jpeg"], grouped: false, gallery: false },
-        { types: ["image/png", "text/plain"], grouped: true, gallery: false },
+        { types: ["image/png", "text/plain"], grouped: true, gallery: true },
         { types: ["image/png"], grouped: true, gallery: false },
         { types: ["text/plain"], grouped: false, gallery: false },
     ])("routes the confirmed selection correctly: %j", async ({ types, grouped, gallery }) => {
@@ -972,10 +1098,6 @@ describe("sendContentListToRoom captions", () => {
             const selected = (props as { files?: File[] })?.files;
             if (!selected) return { finished: new Promise(() => {}), close: vi.fn() } as any;
             dialogs.push(component);
-            if (component === UploadConfirmDialog && types.includes("image/png")) {
-                expect((props as { captionModel?: EditorModel }).captionModel).toBeUndefined();
-                expect(singleSend).toHaveBeenCalledTimes(1);
-            }
             return {
                 finished: Promise.resolve([
                     true,
@@ -992,19 +1114,11 @@ describe("sendContentListToRoom captions", () => {
         expect(await result.caption?.sent).toBe(true);
         expect(gallerySend).toHaveBeenCalledTimes(gallery ? 1 : 0);
         expect(singleSend).toHaveBeenCalledTimes(gallery ? 0 : files.length);
-        expect(dialogs).toEqual(
-            types.includes("text/plain")
-                ? types.includes("image/png")
-                    ? [MediaUploadDialog, UploadConfirmDialog]
-                    : [UploadConfirmDialog]
-                : [MediaUploadDialog],
-        );
+        expect(dialogs).toEqual([MediaUploadDialog]);
         if (!gallery) {
             const captionCalls = singleSend.mock.calls.filter((call) => call[6]);
             expect(captionCalls).toHaveLength(1);
-            expect(captionCalls[0][0]).toBe(
-                files[types.includes("text/plain") && types.includes("image/png") ? 0 : files.length - 1],
-            );
+            expect(captionCalls[0][0]).toBe(files[files.length - 1]);
             if (files.length > 1) expect(await singleSend.mock.calls[1][5]).toBe(true);
         }
     });
@@ -1051,53 +1165,31 @@ describe("sendContentListToRoom captions", () => {
         },
     );
 
-    it("chains a mixed selection's legacy send after the pending gallery send", async () => {
-        const media = [
-            new File(["a"], "a.png", { type: "image/png" }),
-            new File(["b"], "b.mp4", { type: "video/mp4" }),
-        ];
-        const document = new File(["c"], "c.txt", { type: "text/plain" });
-        let finish!: (success: boolean) => void;
-        vi.spyOn(messages, "sendGalleryToRoom").mockImplementation(
-            () =>
-                new Promise((resolve) => {
-                    finish = resolve;
-                }),
-        );
-        let previous: Promise<unknown> | undefined;
-        const single = vi
-            .spyOn(messages, "sendContentToRoom")
-            .mockImplementation(async (_file, _room, _relation, _client, _reply, before) => {
-                previous = before;
-                await before;
-                return true;
-            });
-        vi.spyOn(Modal, "createDialog").mockImplementation(
-            (component, props) =>
-                ({
-                    finished:
-                        component === MediaUploadDialog
-                            ? Promise.resolve([true, { files: media, groupItems: true }])
-                            : component === UploadConfirmDialog
-                              ? Promise.resolve([true, { confirmedFiles: (props as { files: File[] }).files }])
-                              : new Promise(() => {}),
-                    close: vi.fn(),
-                }) as any,
-        );
-        const result = await messages.sendContentListToRoom([document, ...media], roomId, undefined, undefined, client);
-        expect(result.queuedCount).toBe(3);
-        expect(single.mock.calls[0][0]).toBe(document);
-        expect(previous).toBeInstanceOf(Promise);
-        const completed = vi.fn();
-        void previous!.then(completed);
-        await Promise.resolve();
-        expect(completed).not.toHaveBeenCalled();
-        finish(true);
-        await single.mock.results[0].value;
-        expect(completed).toHaveBeenCalledOnce();
+    it.each([
+        [new File(["pdf"], "report.pdf", { type: "application/pdf" })],
+        [new File(["text"], "notes.txt", { type: "text/plain" }), new File(["x"], "noext")],
+        [
+            new File(["png"], "riot.png", { type: "image/png" }),
+            new File(["pdf"], "report.pdf", { type: "application/pdf" }),
+            new File(["ogg"], "1sec.ogg", { type: "audio/ogg" }),
+        ],
+    ])("should confirm every file in one media dialog: %j", async (...files) => {
+        const send = vi.spyOn(messages, "sendContentToRoom").mockResolvedValue(true);
+        const dialogs: unknown[] = [];
+        vi.spyOn(Modal, "createDialog").mockImplementation((component, props) => {
+            if (component !== MediaUploadDialog && component !== UploadConfirmDialog)
+                return { finished: new Promise(() => {}), close: vi.fn() } as any;
+            dialogs.push(component);
+            expect((props as { files: File[] }).files).toEqual(files);
+            return { finished: Promise.resolve([true, { files, groupItems: false }]) } as any;
+        });
+        const result = await messages.sendContentListToRoom(files, roomId, undefined, undefined, client);
+        expect(result.queuedCount).toBe(files.length);
+        expect(dialogs).toEqual([MediaUploadDialog]);
+        expect(send.mock.calls.map((call) => call[0])).toEqual(files);
     });
 
-    it.each([true, false])("handles cancelling the media selection (continue legacy=%s)", async (hasOther) => {
+    it.each([true, false])("handles cancelling the whole mixed selection (has other=%s)", async (hasOther) => {
         const files = [new File(["a"], "a.png", { type: "image/png" })];
         if (hasOther) files.push(new File(["b"], "b.txt", { type: "text/plain" }));
         const track = vi.spyOn(PosthogAnalytics.instance, "trackEvent").mockImplementation(() => {});
@@ -1108,7 +1200,7 @@ describe("sendContentListToRoom captions", () => {
                     finished:
                         component === MediaUploadDialog
                             ? Promise.resolve([false])
-                            : component === UploadConfirmDialog
+                            : component === MediaUploadDialog
                               ? Promise.resolve([true, { confirmedFiles: (props as { files: File[] }).files }])
                               : new Promise(() => {}),
                     close: vi.fn(),
@@ -1117,12 +1209,9 @@ describe("sendContentListToRoom captions", () => {
         const result = await messages.sendContentListToRoom(files, roomId, undefined, undefined, client, undefined, {
             captionDraft: [{ type: Type.Plain, text: "draft" }],
         });
-        expect(result).toEqual({ queuedCount: hasOther ? 1 : 0 });
-        expect(send).toHaveBeenCalledTimes(hasOther ? 1 : 0);
-        expect(track).toHaveBeenCalledWith(
-            expect.objectContaining({ eventName: hasOther ? "AttachmentSend" : "AttachmentCancel" }),
-        );
-        if (hasOther) expect(send.mock.calls[0][6]).toBeUndefined();
+        expect(result).toEqual({ queuedCount: 0 });
+        expect(send).not.toHaveBeenCalled();
+        expect(track).toHaveBeenCalledWith(expect.objectContaining({ eventName: "AttachmentCancel" }));
     });
 
     it.each([true, false])("checks initial size before the media dialog (continue=%s)", async (proceed) => {
@@ -1179,7 +1268,7 @@ describe("sendContentListToRoom captions", () => {
     ])("puts the shared caption on the last confirmed file: %j", async ({ count, cancelAt, all, queued }) => {
         let sharedModel: EditorModel | undefined;
         vi.spyOn(Modal, "createDialog").mockImplementation((component, props) => {
-            if (component !== UploadConfirmDialog) {
+            if (component !== MediaUploadDialog) {
                 return { finished: new Promise(() => {}), close: vi.fn() } as any;
             }
             // No uploads start during any of the confirmation steps.
@@ -1192,8 +1281,8 @@ describe("sendContentListToRoom captions", () => {
                 finished: Promise.resolve([
                     cancelAt !== 0,
                     {
-                        confirmedFiles: cancelAt > 0 ? files.slice(0, cancelAt) : files,
-                        sendAsGallery: all,
+                        files: cancelAt > 0 ? files.slice(0, cancelAt) : files,
+                        groupItems: false,
                     },
                 ]),
             } as any;
@@ -1250,8 +1339,7 @@ describe("sendContentListToRoom captions", () => {
         async (hasRoom) => {
             if (!hasRoom) vi.mocked(client.getRoom).mockReturnValue(null);
             vi.spyOn(Modal, "createDialog").mockImplementation((component, props) => {
-                if (component !== UploadConfirmDialog)
-                    return { finished: new Promise(() => {}), close: vi.fn() } as any;
+                if (component !== MediaUploadDialog) return { finished: new Promise(() => {}), close: vi.fn() } as any;
                 const { room, captionModel } = props as { room?: Room; captionModel?: EditorModel };
                 if (hasRoom) captionModel!.reset([]);
                 else {
@@ -1259,10 +1347,7 @@ describe("sendContentListToRoom captions", () => {
                     expect(captionModel).toBeUndefined();
                 }
                 return {
-                    finished: Promise.resolve([
-                        true,
-                        { confirmedFiles: (props as { files: File[] }).files, sendAsGallery: false },
-                    ]),
+                    finished: Promise.resolve([true, { files: (props as { files: File[] }).files, groupItems: false }]),
                 } as any;
             });
             const send = vi.spyOn(messages, "sendContentToRoom");
@@ -1286,11 +1371,8 @@ describe("sendContentListToRoom captions", () => {
             (component, props) =>
                 ({
                     finished:
-                        component === UploadConfirmDialog
-                            ? Promise.resolve([
-                                  true,
-                                  { confirmedFiles: (props as { files: File[] }).files, sendAsGallery: false },
-                              ])
+                        component === MediaUploadDialog
+                            ? Promise.resolve([true, { files: (props as { files: File[] }).files, groupItems: false }])
                             : new Promise(() => {}),
                     close: vi.fn(),
                 }) as any,

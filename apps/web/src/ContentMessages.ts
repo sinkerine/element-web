@@ -37,7 +37,8 @@ import type { AttachmentCancel } from "@matrix-org/analytics-events/types/typesc
 
 import {
     createGalleryEventContent,
-    isGalleryItemFile,
+    galleryItemTypeForFile,
+    type GalleryItemType,
     MAX_GALLERY_ITEMS,
     type GalleryItemContent,
 } from "./utils/MediaCaptionContent";
@@ -66,7 +67,6 @@ import { addReplyToMessageContent } from "./utils/Reply";
 import ErrorDialog from "./components/views/dialogs/ErrorDialog";
 import UploadFailureDialog from "./components/views/dialogs/UploadFailureDialog";
 import { MediaUploadDialog } from "./components/views/dialogs/MediaUploadDialog";
-import UploadConfirmDialog from "./components/views/dialogs/UploadConfirmDialog";
 import { createThumbnail } from "./utils/image-media";
 import { attachMentions, attachRelation } from "./utils/messages.ts";
 import { doMaybeLocalRoomAction } from "./utils/local-room";
@@ -105,6 +105,12 @@ export class UploadFailedError extends Error {
         super();
         this.cause = cause;
     }
+}
+
+/** Metadata for one file using the single-attachment processing fallbacks. */
+interface PreparedMediaContent {
+    msgtype: GalleryItemType;
+    info: Partial<MediaEventInfo>;
 }
 
 interface IMediaConfig {
@@ -545,26 +551,22 @@ export default class ContentMessages {
               )
             : undefined;
         if (!okFiles.length) return { queuedCount: 0 };
-        // Media owns the shared caption; other files keep their legacy confirmation afterwards.
-        const mediaFiles = okFiles.filter(isGalleryItemFile);
-        const otherFiles = okFiles.filter((file) => !isGalleryItemFile(file));
-        let confirmedMedia: File[] = [];
-        let confirmedOther: File[] = [];
+        let confirmedFiles: File[] = [];
         let groupItems = false;
-        if (mediaFiles.length) {
+        {
             const { finished } = Modal.createDialog(MediaUploadDialog, {
-                files: mediaFiles,
+                files: okFiles,
                 room,
                 captionModel,
                 isFileSizeAcceptable: (file: File) => this.isFileSizeAcceptable(file),
             });
             const [confirmed, selection] = await finished;
             if (confirmed && selection) {
-                confirmedMedia = selection.files;
+                confirmedFiles = selection.files;
                 groupItems = selection.groupItems;
             }
         }
-        if (groupItems && confirmedMedia.length > MAX_GALLERY_ITEMS) {
+        if (groupItems && confirmedFiles.length > MAX_GALLERY_ITEMS) {
             Modal.createDialog(ErrorDialog, {
                 title: _t("upload_failed_title"),
                 description: _t("upload_file|gallery_limit", { count: MAX_GALLERY_ITEMS }),
@@ -574,7 +576,7 @@ export default class ContentMessages {
 
         let promBefore: Promise<unknown> = Promise.resolve();
         const result: SendContentListResult = { queuedCount: 0 };
-        // Keep one send chain across both dialogs so legacy events follow the confirmed media.
+        // Preserve selection order when attachments are sent as separate events.
         const sendFiles = (selected: File[], model?: EditorModel): void => {
             for (const [index, file] of selected.entries()) {
                 const loopPromiseBefore = promBefore;
@@ -600,12 +602,12 @@ export default class ContentMessages {
                 }
             }
         };
-        if (groupItems && confirmedMedia.length >= 2) {
+        if (groupItems && confirmedFiles.length >= 2) {
             const sent = doMaybeLocalRoomAction(
                 roomId,
                 (actualRoomId) =>
                     this.sendGalleryToRoom(
-                        confirmedMedia,
+                        confirmedFiles,
                         actualRoomId,
                         relation,
                         matrixClient,
@@ -621,19 +623,8 @@ export default class ContentMessages {
                 result.caption = { parts: captionModel.serializeParts(), sent };
             }
         } else {
-            sendFiles(confirmedMedia, captionModel);
+            sendFiles(confirmedFiles, captionModel);
         }
-        if (otherFiles.length) {
-            const { finished } = Modal.createDialog(UploadConfirmDialog, {
-                files: otherFiles,
-                room,
-                captionModel: mediaFiles.length ? undefined : captionModel,
-            });
-            const [confirmed, selection] = await finished;
-            if (confirmed && selection) confirmedOther = selection.confirmedFiles;
-            sendFiles(confirmedOther, mediaFiles.length ? undefined : captionModel);
-        }
-        const confirmedFiles = [...confirmedMedia, ...confirmedOther];
         result.queuedCount = confirmedFiles.length;
         const sentFileTypes = confirmedFiles.map((file) => file.type.split("/")[0]);
         if (sentFileTypes.length) {
@@ -741,43 +732,9 @@ export default class ContentMessages {
         }
 
         try {
-            if (file.type.startsWith("image/")) {
-                content.msgtype = MsgType.Image;
-                try {
-                    const imageInfo = await infoForImageFile(matrixClient, roomId, file);
-                    Object.assign(content.info, imageInfo);
-                } catch (e) {
-                    if (e instanceof UploadFailedError) {
-                        // re-throw to main upload error handler
-                        throw e;
-                    }
-                    // Otherwise we failed to thumbnail, fall back to uploading an m.file
-                    logger.error(`Expected file of type "${file.type}" to be an image, but got`, e);
-                    content.msgtype = MsgType.File;
-                }
-            } else if (file.type.startsWith("audio/")) {
-                content.msgtype = MsgType.Audio;
-                try {
-                    const audioInfo = await infoForAudioFile(file);
-                    Object.assign(content.info, audioInfo);
-                } catch (e) {
-                    // Failed to process audio file, fall back to uploading an m.file
-                    logger.error(e);
-                    content.msgtype = MsgType.File;
-                }
-            } else if (file.type.startsWith("video/")) {
-                content.msgtype = MsgType.Video;
-                try {
-                    const videoInfo = await infoForVideoFile(matrixClient, roomId, file);
-                    Object.assign(content.info, videoInfo);
-                } catch (e) {
-                    // Failed to thumbnail, fall back to uploading an m.file
-                    logger.error(e);
-                    content.msgtype = MsgType.File;
-                }
-            } else {
-                content.msgtype = MsgType.File;
-            }
+            const prepared = await this.prepareMediaContent(matrixClient, roomId, file, upload.abortController);
+            content.msgtype = prepared.msgtype;
+            content.info = prepared.info;
 
             if (upload.cancelled) throw new UploadCanceledError();
             const result = await uploadFile(matrixClient, roomId, file, onProgress, upload.abortController);
@@ -829,6 +786,30 @@ export default class ContentMessages {
         }
     }
 
+    /** Classify and prepare metadata, falling back on processing errors but preserving upload failures. */
+    private async prepareMediaContent(
+        matrixClient: MatrixClient,
+        roomId: string,
+        file: File,
+        abortController?: AbortController,
+    ): Promise<PreparedMediaContent> {
+        const info: Partial<MediaEventInfo> = { size: file.size };
+        if (file.type) info.mimetype = file.type;
+        let msgtype = galleryItemTypeForFile(file);
+        try {
+            if (msgtype === MsgType.Image)
+                Object.assign(info, await infoForImageFile(matrixClient, roomId, file, abortController));
+            else if (msgtype === MsgType.Video)
+                Object.assign(info, await infoForVideoFile(matrixClient, roomId, file, abortController));
+            else if (msgtype === MsgType.Audio) Object.assign(info, await infoForAudioFile(file));
+        } catch (error) {
+            if (error instanceof UploadFailedError) throw error;
+            logger.error(`Failed to process file of type "${file.type}"`, error);
+            msgtype = MsgType.File;
+        }
+        return { msgtype, info };
+    }
+
     /** Upload eligible media together, preserving per-item encryption and one cancellation handle. */
     public async sendGalleryToRoom(
         files: File[],
@@ -844,7 +825,7 @@ export default class ContentMessages {
         if (
             !files.length ||
             files.length > MAX_GALLERY_ITEMS ||
-            !files.every((file) => isGalleryItemFile(file) && this.isFileSizeAcceptable(file))
+            !files.every((file) => this.isFileSizeAcceptable(file))
         )
             return false;
         if (files.length === 1) {
@@ -868,9 +849,7 @@ export default class ContentMessages {
             let loaded = 0;
             for (const file of files) {
                 if (upload.cancelled) throw new UploadCanceledError();
-                const info = file.type.startsWith("image/")
-                    ? await infoForImageFile(matrixClient, roomId, file, upload.abortController)
-                    : await infoForVideoFile(matrixClient, roomId, file, upload.abortController);
+                const prepared = await this.prepareMediaContent(matrixClient, roomId, file, upload.abortController);
                 if (upload.cancelled) throw new UploadCanceledError();
                 const media = await uploadFile(
                     matrixClient,
@@ -884,9 +863,9 @@ export default class ContentMessages {
                 );
                 loaded += file.size;
                 items.push({
-                    itemtype: file.type.startsWith("image/") ? MsgType.Image : MsgType.Video,
+                    itemtype: prepared.msgtype,
                     body: file.name || _t("common|attachment"),
-                    info: { ...info, mimetype: file.type, size: file.size },
+                    info: prepared.info,
                     ...media,
                 });
             }
