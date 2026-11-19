@@ -17,10 +17,10 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type I18nApi } from "@element-hq/element-web-module-api";
 // Import the source views to exercise the shared shell CSS without loading the full app bundle.
 /* oxlint-disable eslint/no-restricted-imports */
 import { EventTileView } from "../../../../../../packages/shared-components/src/room/timeline/event-tile/EventTileView";
-import { I18nApi } from "../../../../../../packages/shared-components/src/core/i18n/I18nApi";
 import { I18nContext } from "../../../../../../packages/shared-components/src/core/i18n/i18nContext";
 import { InteractiveUiView } from "../../../../../../packages/shared-components/src/room/timeline/event-tile/body/InteractiveUiView/InteractiveUiView";
 import { MockViewModel } from "../../../../../../packages/shared-components/src/core/viewmodel/MockViewModel";
@@ -182,18 +182,19 @@ describe("InteractiveUiBody timeline layout", () => {
             root.unmount();
             container.remove();
         };
+        const i18n: I18nApi = {
+            language: "en",
+            register: vi.fn(),
+            registerLanguage: vi.fn(),
+            namespaced: () => i18n,
+            humanizeTime: vi.fn(),
+            translate: (key: string) => key.split("|").at(-1)!.replaceAll("_", " "),
+        };
         flushSync(() => {
             root.render(
                 createElement(
                     I18nContext.Provider,
-                    {
-                        value: {
-                            ...new I18nApi(),
-                            language: "en",
-                            humanizeTime: vi.fn<() => string>(),
-                            translate: (key: string) => key.split("|").at(-1)!.replaceAll("_", " "),
-                        },
-                    },
+                    { value: i18n },
                     createElement(
                         "ol",
                         { className: "mx_MessagePanel_narrow", style: { margin: 0, padding: "0 18px" } },
