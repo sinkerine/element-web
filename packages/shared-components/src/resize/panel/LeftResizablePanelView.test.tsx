@@ -69,9 +69,16 @@ describe("<LeftResizablePanelView />", () => {
         const initialWidth = panel.getBoundingClientRect().width;
         vi.mocked(vm.onLeftPanelResize).mockClear();
 
-        await userEvent.dragAndDrop(separator, screen.getByTestId("right-panel"), {
-            targetPosition: { x: 100, y: 50 },
-        });
+        // The library finds the separator from the pointer coordinates, so press on its actual position
+        const { left, top, height } = separator.getBoundingClientRect();
+        const y = top + height / 2;
+        await userEvent
+            .setup()
+            .pointer([
+                { target: separator, coords: { x: left, y }, keys: "[MouseLeft>]" },
+                { coords: { x: 200, y } },
+                { keys: "[/MouseLeft]" },
+            ]);
 
         // Panel resize notifications are delivered asynchronously by ResizeObserver.
         await expect

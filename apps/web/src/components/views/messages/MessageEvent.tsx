@@ -26,7 +26,7 @@ import {
 } from "@element-hq/web-shared-components";
 
 import { MGalleryBody } from "./MGalleryBody";
-import { GALLERY_MSGTYPE, STABLE_GALLERY_MSGTYPE, getMediaCaption } from "../../../utils/MediaCaptionContent";
+import { GALLERY_MSGTYPE, STABLE_GALLERY_MSGTYPE } from "../../../utils/MediaCaptionContent";
 import { isCaptionableContent } from "../../../utils/MediaCaption";
 import SettingsStore from "../../../settings/SettingsStore";
 import { Mjolnir } from "../../../mjolnir/Mjolnir";
@@ -336,7 +336,7 @@ export default class MessageEvent extends React.Component<IProps> implements IMe
             }
         }
 
-        const hasCaption = !!getMediaCaption(content);
+        const hasCaption = MediaEventHelper.hasCaption(this.props.mxEvent);
         const bodyProps: IBodyProps = {
             ref: this.body,
             mxEvent: this.props.mxEvent,

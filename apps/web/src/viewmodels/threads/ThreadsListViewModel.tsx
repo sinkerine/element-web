@@ -101,7 +101,6 @@ export class ThreadsListViewModel extends BaseViewModel<ThreadsListViewSnapshot,
         if (this.isDisposed) return;
         const result = computeUnreadThreadRooms(
             this.props.client,
-            SettingsStore.getValue("feature_dynamic_room_predecessors"),
             SettingsStore.getValue("Notifications.tac_only_notifications"),
         );
         // Fresh relevance is authoritative: a thread the user is no longer part of leaves the list.
@@ -116,9 +115,7 @@ export class ThreadsListViewModel extends BaseViewModel<ThreadsListViewSnapshot,
             ).values(),
         ];
         // Also list loaded threads the user has replied to, even when already read before this visit.
-        for (const room of this.props.client.getVisibleRooms(
-            SettingsStore.getValue("feature_dynamic_room_predecessors"),
-        )) {
+        for (const room of this.props.client.getVisibleRooms()) {
             if (!isRoomVisible(room)) continue;
             for (const thread of room.getThreads()) {
                 if (!thread.hasCurrentUserParticipated || this.threads.some((data) => data.thread.id === thread.id))

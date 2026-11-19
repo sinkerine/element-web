@@ -52,7 +52,7 @@ nix run .#test-unit
 
 This runs the prescribed root `pnpm test:unit` script, including its Nx preparation and every configured Vitest
 project. It requires a running Docker daemon accessible to the current user. Nix supplies the command's Node,
-Corepack, Docker client and other tools; Docker supplies the repository's pinned Playwright 1.64.0 browser image
+Corepack, Docker client and other tools; Docker supplies the repository's pinned Playwright 1.65.1 browser image
 and fonts. The image is pinned by digest in `flake.nix` and must match the JavaScript Playwright version when updated.
 
 The command starts an ephemeral browser server on a free port bound to `127.0.0.1`, waits for readiness, sets
