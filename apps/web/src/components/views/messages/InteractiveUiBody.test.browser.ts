@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // Import the source views to exercise the shared shell CSS without loading the full app bundle.
 /* oxlint-disable eslint/no-restricted-imports */
 import { EventTileView } from "../../../../../../packages/shared-components/src/room/timeline/event-tile/EventTileView";
+import { I18nApi } from "../../../../../../packages/shared-components/src/core/i18n/I18nApi";
 import { I18nContext } from "../../../../../../packages/shared-components/src/core/i18n/i18nContext";
 import { InteractiveUiView } from "../../../../../../packages/shared-components/src/room/timeline/event-tile/body/InteractiveUiView/InteractiveUiView";
 import { MockViewModel } from "../../../../../../packages/shared-components/src/core/viewmodel/MockViewModel";
@@ -187,8 +188,8 @@ describe("InteractiveUiBody timeline layout", () => {
                     I18nContext.Provider,
                     {
                         value: {
+                            ...new I18nApi(),
                             language: "en",
-                            register: vi.fn<() => void>(),
                             humanizeTime: vi.fn<() => string>(),
                             translate: (key: string) => key.split("|").at(-1)!.replaceAll("_", " "),
                         },
