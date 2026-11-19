@@ -184,10 +184,10 @@ describe("InteractiveUiBody timeline layout", () => {
         };
         const i18n: I18nApi = {
             language: "en",
-            register: vi.fn(),
-            registerLanguage: vi.fn(),
+            register: vi.fn<I18nApi["register"]>(),
+            registerLanguage: vi.fn<I18nApi["registerLanguage"]>(),
             namespaced: () => i18n,
-            humanizeTime: vi.fn(),
+            humanizeTime: vi.fn<I18nApi["humanizeTime"]>(),
             translate: (key: string) => key.split("|").at(-1)!.replaceAll("_", " "),
         };
         flushSync(() => {
