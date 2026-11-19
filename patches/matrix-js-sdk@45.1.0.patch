@@ -1,8 +1,8 @@
 diff --git a/src/client.ts b/src/client.ts
-index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c201127fefb28 100644
+index 994f4ca..49803e2 100644
 --- a/src/client.ts
 +++ b/src/client.ts
-@@ -3870,6 +3870,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4056,6 +4056,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * ReceiptType.Read are experimental!
       * @param body - Additional content to send alongside the receipt.
       * @param unthreaded - An unthreaded receipt will clear room+thread notifications
@@ -10,7 +10,7 @@ index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c2011
       * @returns Promise which resolves: to an empty object `{}`
       * @returns Rejects: with an error response.
       */
-@@ -3878,6 +3879,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4064,6 +4065,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          receiptType: ReceiptType,
          body?: Record<string, any>,
          unthreaded = false,
@@ -18,7 +18,7 @@ index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c2011
      ): Promise<EmptyObject> {
          if (this.isGuest()) {
              return Promise.resolve({}); // guests cannot send receipts so don't bother.
-@@ -3897,7 +3899,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4083,7 +4085,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          const promise = this.http.authedRequest<EmptyObject>(Method.Post, path, undefined, fullBody || {});
  
          const room = this.getRoom(event.getRoomId());
@@ -27,7 +27,7 @@ index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c2011
              room.addLocalEchoReceipt(this.credentials.userId, event, receiptType, unthreaded);
          }
          return promise;
-@@ -3907,6 +3909,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4093,6 +4095,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * Send a read receipt.
       * @param event - The event that has been read.
       * @param receiptType - other than ReceiptType.Read are experimental! Optional.
@@ -36,7 +36,7 @@ index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c2011
       * @returns Promise which resolves: to an empty object `{}`
       * @returns Rejects: with an error response.
       */
-@@ -3914,6 +3918,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4100,6 +4104,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          event: MatrixEvent | null,
          receiptType = ReceiptType.Read,
          unthreaded = false,
@@ -44,7 +44,7 @@ index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c2011
      ): Promise<EmptyObject | undefined> {
          if (!event) return;
          const eventId = event.getId()!;
-@@ -3922,7 +3927,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4108,7 +4113,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              throw new Error(`Cannot set read receipt to a pending event (${eventId})`);
          }
  
@@ -54,10 +54,10 @@ index a5bee729ff1597749d88f76de3304a923c9d7c67..4d6c61f2cc93df4b71880ee9678c2011
  
      /**
 diff --git a/src/models/room.ts b/src/models/room.ts
-index 9b935510728272b80e342e30235bee43125d5b19..daa265dfa156a39269141c65e87288c3ac4089fa 100644
+index f01b44c..7bf12f2 100644
 --- a/src/models/room.ts
 +++ b/src/models/room.ts
-@@ -1623,6 +1623,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -1631,6 +1631,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          return type;
      }
  
