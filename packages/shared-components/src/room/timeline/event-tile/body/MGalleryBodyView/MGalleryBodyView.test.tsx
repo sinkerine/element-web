@@ -26,6 +26,7 @@ function item(index: number, overrides: Partial<MGalleryItemSnapshot> = {}): MGa
         blurhashUrl: null,
         isAnimated: false,
         error: false,
+        downloading: false,
         ...overrides,
     };
 }
@@ -34,6 +35,7 @@ function setup(items: MGalleryItemSnapshot[], overrides: Partial<MGalleryBodyVie
     const vm = Object.assign(
         new MockViewModel({ items, mediaVisible: true, inhibitInteraction: false, ...overrides }),
         {
+            onDownloadClick: vi.fn(),
             onItemClick: vi.fn(),
             onShowMediaClick: vi.fn(),
             onItemLoad: vi.fn(),
@@ -44,6 +46,30 @@ function setup(items: MGalleryItemSnapshot[], overrides: Partial<MGalleryBodyVie
 }
 
 describe("MGalleryBodyView", () => {
+    it("should count only visuals for overflow and retain original indices", async () => {
+        const { vm } = setup([
+            item(0, { itemtype: "m.file", fileName: "report.pdf" }),
+            ...Array.from({ length: 7 }, (_, i) => item(i + 1)),
+            item(8, { itemtype: "m.audio", fileName: "sound.ogg" }),
+        ]);
+        expect(screen.getByText("+2")).toBeVisible();
+        expect(screen.getByRole("list", { name: "Files" }).children).toHaveLength(2);
+        await userEvent.click(screen.getByRole("button", { name: "photo-5.png" }));
+        expect(vm.onItemClick).toHaveBeenCalledWith(5, expect.anything());
+        await userEvent.click(screen.getByRole("button", { name: "Download report.pdf" }));
+        expect(vm.onDownloadClick).toHaveBeenCalledExactlyOnceWith(0);
+    });
+    it.each([true, false])("should retain rows when hidden (visual=%s)", (visual) => {
+        const files = [
+            item(1, { itemtype: "m.file", fileName: "report.pdf", downloading: true }),
+            item(2, { itemtype: "m.audio", fileName: "sound.ogg" }),
+        ];
+        setup(visual ? [item(0), ...files] : files, { mediaVisible: false });
+        expect(screen.queryByRole("button", { name: "Show media" }) !== null).toBe(visual);
+        expect(screen.getByRole("list", { name: "Files" })).toBeVisible();
+        expect(screen.getByRole("button", { name: "Download report.pdf" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Download sound.ogg" })).toBeEnabled();
+    });
     it.each([1, 2, 3, 4, 5, 8, 60])("should render the %i item layout with at most five visible tiles", (count) => {
         const { container } = setup(Array.from({ length: count }, (_, index) => item(index)));
         const visible = Math.min(count, 5);
@@ -119,7 +145,7 @@ describe("MGalleryBodyView", () => {
         expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     });
 
-    it("should show video and animated indicators and preserve file and audio tiles", async () => {
+    it("should show video and animated indicators and file and audio rows", async () => {
         const { vm, container } = setup([
             item(0, { itemtype: "m.video", thumbnailUrl: "https://example.org/video.png" }),
             item(1, { isAnimated: true }),
@@ -132,10 +158,11 @@ describe("MGalleryBodyView", () => {
         expect(screen.getByText("document.pdf")).toBeVisible();
         expect(screen.getByText("sound.ogg")).toBeVisible();
         expect(screen.getAllByText("2 KB")).toHaveLength(2);
-        const fileRow = screen.getByRole("button", { name: "document.pdf" }).getBoundingClientRect();
+        const fileRow = screen.getByText("document.pdf").closest("li")!.getBoundingClientRect();
         const imageTile = screen.getByRole("button", { name: "photo-0.png" }).getBoundingClientRect();
         expect(fileRow.width).toBeGreaterThan(imageTile.width);
         expect(fileRow.height).toBeLessThan(imageTile.height);
+        expect(fileRow.height).toBeLessThan(80);
         await userEvent.click(screen.getByRole("button", { name: "sound.ogg" }));
         expect(vm.onItemClick).toHaveBeenCalledWith(3, expect.anything());
     });

@@ -31,7 +31,6 @@ import {
     type ThreadData,
     threadDecorationProps,
 } from "../../components/views/spaces/threads-activity-centre/useUnreadThreadRooms";
-import SettingsStore from "../../settings/SettingsStore";
 
 export const EMPTY_THREADS_INITIAL_LIMIT = 5;
 export const EMPTY_THREADS_MAX_LIMIT = 20;
@@ -56,8 +55,7 @@ export interface SpotlightThreadsState {
 
 function collectSpotlightThreads(): SpotlightThreadsState {
     const cli = MatrixClientPeg.safeGet();
-    const dynamicPredecessors = SettingsStore.getValue("feature_dynamic_room_predecessors");
-    const visibleRooms = cli.getVisibleRooms(dynamicPredecessors).filter(isRoomVisible);
+    const visibleRooms = cli.getVisibleRooms().filter(isRoomVisible);
 
     const threadDataList: ThreadData[] = [];
     const unreadIds = new Set<string>();

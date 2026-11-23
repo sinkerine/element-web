@@ -17,6 +17,7 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type I18nApi } from "@element-hq/element-web-module-api";
 // Import the source views to exercise the shared shell CSS without loading the full app bundle.
 /* oxlint-disable eslint/no-restricted-imports */
 import { EventTileView } from "../../../../../../packages/shared-components/src/room/timeline/event-tile/EventTileView";
@@ -181,18 +182,19 @@ describe("InteractiveUiBody timeline layout", () => {
             root.unmount();
             container.remove();
         };
+        const i18n: I18nApi = {
+            language: "en",
+            register: vi.fn<I18nApi["register"]>(),
+            registerLanguage: vi.fn<I18nApi["registerLanguage"]>(),
+            namespaced: () => i18n,
+            humanizeTime: vi.fn<I18nApi["humanizeTime"]>(),
+            translate: (key: string) => key.split("|").at(-1)!.replaceAll("_", " "),
+        };
         flushSync(() => {
             root.render(
                 createElement(
                     I18nContext.Provider,
-                    {
-                        value: {
-                            language: "en",
-                            register: vi.fn<() => void>(),
-                            humanizeTime: vi.fn<() => string>(),
-                            translate: (key: string) => key.split("|").at(-1)!.replaceAll("_", " "),
-                        },
-                    },
+                    { value: i18n },
                     createElement(
                         "ol",
                         { className: "mx_MessagePanel_narrow", style: { margin: 0, padding: "0 18px" } },

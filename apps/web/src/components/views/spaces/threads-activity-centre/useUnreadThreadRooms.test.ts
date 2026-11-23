@@ -40,7 +40,7 @@ describe("useUnreadThreadRooms", () => {
     });
 
     it("has no notifications with no rooms", async () => {
-        const { greatestNotificationLevel, rooms } = computeUnreadThreadRooms(client, false, false);
+        const { greatestNotificationLevel, rooms } = computeUnreadThreadRooms(client, false);
 
         expect(greatestNotificationLevel).toBe(NotificationLevel.None);
         expect(rooms.length).toEqual(0);
@@ -61,7 +61,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { greatestNotificationLevel, rooms, otherThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -84,7 +83,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { greatestNotificationLevel, rooms, otherThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -111,7 +109,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { greatestNotificationLevel, rooms, participatingThreads, otherThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -148,7 +145,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads, otherThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -173,7 +169,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads, otherThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -201,7 +196,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads, otherThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -226,7 +220,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads, otherThreads, greatestNotificationLevel } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -254,7 +247,6 @@ describe("useUnreadThreadRooms", () => {
         // Before reading, the thread is listed with its count
         const beforeResult = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
         expect(beforeResult.participatingThreads.length).toEqual(1);
@@ -266,7 +258,6 @@ describe("useUnreadThreadRooms", () => {
         // Recompute from scratch: the count is still stale, but the thread is gone from the list
         const afterResult = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
         expect(room.getThreadUnreadNotificationCount(threadInfo.thread.id, NotificationCountType.Total)).toEqual(2);
@@ -286,7 +277,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -310,7 +300,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -340,7 +329,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { participatingThreads } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 
@@ -367,7 +355,6 @@ describe("useUnreadThreadRooms", () => {
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
         const { greatestNotificationLevel, rooms } = computeUnreadThreadRooms(
             client,
-            false,
             Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
 

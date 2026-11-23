@@ -347,17 +347,21 @@ test.describe("Audio player", { tag: ["@no-firefox", "@no-webkit"] }, () => {
 
         // On the main timeline
         const messageList = page.locator(".mx_RoomView_MessageList");
-        // Assert the audio player is rendered
-        await expect(
-            messageList.locator(".mx_EventTile").last().getByRole("region", { name: "Audio player" }),
-        ).toBeVisible();
-        // Find and click "Reply in thread" button
-        await messageList.locator(".mx_EventTile").last().hover();
-        await messageList.locator(".mx_EventTile").last().getByRole("button", { name: "Reply in thread" }).click();
+        const root = messageList
+            .getByTestId("event-tile")
+            .filter({ has: page.getByRole("region", { name: "Audio player" }) });
+        await expect(root.getByRole("region", { name: "Audio player" })).toBeVisible();
+        const rootId = await root.getAttribute("data-event-id");
+        expect(rootId).toMatch(/^\$/);
+        // Hover the player's stable text instead of the tile centre, which changes during layout/playback.
+        await root.getByTestId("audio-player-name").hover();
+        await root.getByRole("button", { name: "Reply in thread", exact: true }).click();
 
         // On a thread
         const thread = page.locator(".mx_ThreadView");
-        const threadTile = thread.locator(".mx_EventTile").last();
+        const threadTile = thread
+            .getByTestId("event-tile")
+            .and(page.locator(`[data-event-id=${JSON.stringify(rootId)}]`));
         const audioPlayer = threadTile.getByRole("region", { name: "Audio player" });
 
         // Assert that the counter is zero before clicking the play button
@@ -377,8 +381,14 @@ test.describe("Audio player", { tag: ["@no-firefox", "@no-webkit"] }, () => {
         await expect(audioPlayer.getByRole("button", { name: "Play" })).not.toBeDisabled();
 
         // Find and click "Reply" button
-        await threadTile.hover();
-        await threadTile.getByRole("button", { name: "Reply", exact: true }).click();
+        const replyButton = threadTile.getByRole("button", { name: "Reply", exact: true });
+        await expect(async () => {
+            // Playback can leave the pointer inside the tile; cross its boundary to trigger a fresh mouse-enter.
+            await page.getByTestId("right-panel").getByRole("heading", { name: "Thread", exact: true }).hover();
+            await threadTile.getByTestId("audio-player-name").hover();
+            await expect(replyButton).toBeVisible();
+        }).toPass();
+        await replyButton.click();
 
         const composer = thread.locator(".mx_MessageComposer--compact");
         // Assert that the reply preview contains audio ReplyTile the file info button
@@ -394,9 +404,29 @@ test.describe("Audio player", { tag: ["@no-firefox", "@no-webkit"] }, () => {
         await composer.locator(".mx_Autocomplete_Completion[aria-selected='true']").click();
         await composer.getByTestId("basicmessagecomposer").press("Enter");
 
-        // Assert that the file name is rendered on the file button
+        const replyEventId = () =>
+            app.client.evaluate(
+                (client, { roomId, rootId }) =>
+                    client
+                        .getRoom(roomId)!
+                        .getThread(rootId)
+                        ?.events.find(
+                            (event) =>
+                                event.getSender() === client.getUserId() &&
+                                event.status === null &&
+                                event.getId()?.startsWith("$") &&
+                                event.getContent()["m.relates_to"]?.["m.in_reply_to"]?.event_id === rootId,
+                        )
+                        ?.getId(),
+                { roomId, rootId: rootId! },
+            );
+        await expect.poll(replyEventId).toMatch(/^\$/);
+        const replyTile = thread
+            .getByTestId("event-tile")
+            .and(page.locator(`[data-event-id=${JSON.stringify(await replyEventId())}]`));
+        // The reply preview belongs to the new event, while playback/actions above belong to the original root.
         await expect(
-            threadTile.getByTestId("reply-tile").getByRole("button", { name: /1sec-long-name-.*\.ogg/ }),
+            replyTile.getByTestId("reply-tile").getByRole("button", { name: /1sec-long-name-.*\.ogg/ }),
         ).toBeVisible();
     });
 });

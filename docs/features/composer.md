@@ -25,23 +25,24 @@
 
 ## Attachments and captions
 
-Use the attachment button, paste an image, or drag images and videos onto the timeline or **Message composer** to
-open the media dialog. It shows previews, filenames and sizes, per-item remove buttons, and a shared **Caption** field.
+Use the attachment button, paste files, or drag any mix of images, videos, audio and other files onto the timeline or
+**Message composer** to open one media dialog. It shows image, video and audio previews, file rows, filenames and sizes,
+per-item remove buttons, and a shared **Caption** field.
 The caption starts with the composer draft, including Markdown and member mentions, and receives focus at the end.
-Use **Add** or drop more images and videos onto the dialog to append them. Unsupported or oversized additions are
-skipped with an inline explanation. Removing the last item closes the dialog.
+Use **Add** or drop more files of any type onto the dialog to append them. Oversized additions are skipped with an
+inline explanation. Removing the last item closes the dialog.
 
 Press Enter or choose **Send** to send. Shift+Enter adds a caption line break. A nonempty caption clears the composer
 draft; a failed upload restores it when the composer is still empty. An empty caption preserves the draft.
 **Cancel**, Escape, or clicking outside closes the dialog without sending and keeps the draft.
 
-With two or more images or videos, **Group items** is checked by default and sends one gallery with a shared caption.
+With two or more files of any type, **Group items** is checked by default and sends one gallery with a shared caption.
 Uncheck it to send separate messages in selection order, with the caption on the last file. Galleries support up to
 60 items; remove items or uncheck **Group items** to send a larger selection. One remaining item sends a standard attachment.
 
-Audio and other non-media files use the legacy **Upload files** dialog and **Upload** button. A mixed selection first
-opens the media dialog, then the legacy dialog without a Caption field. Media are sent first, followed by the other
-files. A selection containing only non-media files keeps the shared caption on its last file.
+Recipients see images and videos in the gallery grid, with audio and other files below in a **Files** list. Each row
+shows its name, size and **Download** control, which saves the original file. Audio names open the viewer's audio
+player. Hiding media hides only the image/video grid; file rows stay available for download.
 
 Click an image in a gallery to open the image viewer. Use **Previous**, **Next**, or the Left/Right arrow keys to move
 between items; the counter shows your position. Press Escape to close the viewer.

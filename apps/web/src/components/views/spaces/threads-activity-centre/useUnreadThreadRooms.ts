@@ -159,17 +159,12 @@ export type UnreadThreadRooms = {
  * so the indicator badge matches the popup content.
  *
  * @param mxClient - MatrixClient
- * @param msc3946ProcessDynamicPredecessor
  * @param settingTACOnlyNotifs
  */
-export function computeUnreadThreadRooms(
-    mxClient: MatrixClient,
-    msc3946ProcessDynamicPredecessor: boolean,
-    settingTACOnlyNotifs: boolean,
-): UnreadThreadRooms {
+export function computeUnreadThreadRooms(mxClient: MatrixClient, settingTACOnlyNotifs: boolean): UnreadThreadRooms {
     // Only count visible rooms to not torment the user with notification counts in rooms they can't see.
     // This will include highlights from the previous version of the room internally
-    const visibleRooms = mxClient.getVisibleRooms(msc3946ProcessDynamicPredecessor);
+    const visibleRooms = mxClient.getVisibleRooms();
 
     let greatestNotificationLevel = NotificationLevel.None;
     const rooms: UnreadThreadRooms["rooms"] = [];

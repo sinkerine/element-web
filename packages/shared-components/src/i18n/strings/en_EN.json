@@ -106,6 +106,12 @@
         "cancel_search_label": "Cancel search",
         "emoji_picker": "Emoji picker"
     },
+    "encryption": {
+        "delete_key_storage": {
+            "description": "You will lose your encrypted chat history and need to reset your digital identity if you remove all your devices.",
+            "error": "Failed to delete key storage. Please try again."
+        }
+    },
     "error": {
         "legacy_crypto_unsupported": {
             "actions": "Please either downgrade to <b>%(version)s</b> first or remove this device.",
@@ -115,7 +121,9 @@
     },
     "gallery": {
         "animated": "GIF",
+        "download_item": "Download %(name)s",
         "error": "Unable to load media",
+        "files": "Files",
         "show_media": "Show media"
     },
     "interactive_ui": {
@@ -488,7 +496,7 @@
         "caption_last_file": "The caption is sent with the last file",
         "group_items": "Group items",
         "remove_item": "Remove %(name)s",
-        "selected_media": "Selected media"
+        "selected_files": "Selected files"
     },
     "user_menu": {
         "link_new_device": "Link new device",

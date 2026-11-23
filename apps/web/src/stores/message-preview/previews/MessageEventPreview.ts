@@ -15,7 +15,7 @@ import { _t, sanitizeForTranslation } from "../../../languageHandler";
 import { getSenderName, isSelf, shouldPrefixMessagesIn } from "./utils";
 import { sanitizeHtmlText } from "../../../HtmlUtils";
 import { stripHTMLReply, stripPlainReply } from "../../../utils/Reply";
-import { getMediaCaption, isGalleryContent } from "../../../utils/MediaCaptionContent";
+import { getMediaCaption, isGalleryContent, getNonVisualGalleryFallbackText } from "../../../utils/MediaCaptionContent";
 
 export class MessageEventPreview implements Preview {
     public getTextFor(event: MatrixEvent, tagId?: TagID, isThread?: boolean, options?: PreviewOptions): string | null {
@@ -29,7 +29,7 @@ export class MessageEventPreview implements Preview {
         if (eventContent && isGalleryContent(eventContent) && !getMediaCaption(eventContent)) {
             eventContent = {
                 ...eventContent,
-                body: _t("event_preview|prefix|image"),
+                body: getNonVisualGalleryFallbackText(eventContent) ?? _t("event_preview|prefix|image"),
                 format: undefined,
                 formatted_body: undefined,
             };
@@ -37,7 +37,10 @@ export class MessageEventPreview implements Preview {
 
         if (!eventContent?.["body"]) return null; // invalid for our purposes
 
-        let body = eventContent["body"].trim();
+        // The body of a decryption failure is an English placeholder set by the js-sdk
+        let body = event.isDecryptionFailure()
+            ? _t("timeline|decryption_failure|unable_to_decrypt")
+            : eventContent["body"].trim();
         if (!body) return null; // invalid event, no preview
         // A msgtype is actually required in the spec but the app is a bit softer on this requirement
         const msgtype = eventContent["msgtype"] ?? MsgType.Text;

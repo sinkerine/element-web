@@ -20,6 +20,7 @@ import {
     bodyToHtml,
     bodyToNode,
     formatEmojis,
+    getEmojiRegex,
     sanitizedHtmlNode,
     topicToHtml,
     type EventRenderOpts,
@@ -28,6 +29,7 @@ import SettingsStore from "./settings/SettingsStore";
 import { SettingLevel } from "./settings/SettingLevel";
 import SdkConfig from "./SdkConfig";
 import Markdown from "./Markdown";
+import { getKatex, loadKatex } from "./utils/katex";
 
 describe("topicToHtml", () => {
     function getContent() {
@@ -212,7 +214,23 @@ describe("bodyToHtml", () => {
             SdkConfig.reset();
         });
 
-        it("should render inline katex", () => {
+        // Runs first, as once KaTeX is loaded it stays loaded for the rest of this file
+        it("should leave maths as the sender's fallback until KaTeX has loaded", () => {
+            expect(getKatex()).toBeUndefined();
+            const html = bodyToHtml(
+                {
+                    body: "hello \\xi world",
+                    msgtype: "m.text",
+                    formatted_body: 'hello <span data-mx-maths="\\xi"><code>\\xi</code></span> world',
+                    format: "org.matrix.custom.html",
+                },
+                [],
+            );
+            expect(html).toBe('hello <span data-mx-maths="\\xi"><code>\\xi</code></span> world');
+        });
+
+        it("should render inline katex", async () => {
+            await loadKatex();
             const html = bodyToHtml(
                 {
                     body: "hello \\xi world",
@@ -225,7 +243,8 @@ describe("bodyToHtml", () => {
             expect(html).toMatchSnapshot();
         });
 
-        it("should render block katex", () => {
+        it("should render block katex", async () => {
+            await loadKatex();
             const html = bodyToHtml(
                 {
                     body: "hello \\xi world",
@@ -580,8 +599,25 @@ describe("formatEmojis", () => {
     });
 });
 
+describe("getEmojiRegex", () => {
+    it("builds the regex once and reuses it", () => {
+        expect(getEmojiRegex()).toBe(getEmojiRegex());
+    });
+
+    it.each([
+        ["😀", true],
+        ["🇬🇧", true],
+        ["a", false],
+        // Text presentation selector: not an emoji
+        ["☺\uFE0E", false],
+    ])("matches %s: %s", (text, expected) => {
+        expect(getEmojiRegex().test(text)).toBe(expected);
+    });
+});
+
 describe("bodyToNode", () => {
     it("should retain plain-message whitespace styling around received maths", async () => {
+        await loadKatex();
         await SettingsStore.setValue("feature_latex_maths", null, SettingLevel.DEVICE, true);
         try {
             const { className, formattedBody } = bodyToNode(

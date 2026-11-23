@@ -22,7 +22,9 @@ import {
     createGalleryEventContent,
     galleryItemToMediaContent,
     isGalleryContent,
-    isGalleryItemFile,
+    galleryItemTypeForFile,
+    isVisualGalleryItemType,
+    getNonVisualGalleryFallbackText,
     type GalleryItemContent,
 } from "./MediaCaptionContent";
 
@@ -69,18 +71,31 @@ describe("MediaCaptionContent", () => {
 describe("MediaCaptionContent galleries", () => {
     it("should expose the approved wire types and outgoing item limit", () => {
         expect([...GALLERY_MSGTYPES]).toEqual(["dm.filament.gallery", "m.gallery"]);
-        expect([...GALLERY_ITEM_MSGTYPES]).toEqual(["m.image", "m.video"]);
+        expect([...GALLERY_ITEM_MSGTYPES]).toEqual(["m.image", "m.video", "m.audio", "m.file"]);
         expect(MAX_GALLERY_ITEMS).toBe(60);
     });
 
-    it.each(["image/png", "image/gif", "image/svg+xml", "video/mp4", "video/webm"])(
-        "should group MIME type %s",
-        (type) => expect(isGalleryItemFile({ type })).toBe(true),
-    );
-    it.each(["", "image/", "image", "application/pdf", "audio/ogg", "text/plain", "ximage/png"])(
-        "should reject MIME type %s",
-        (type) => expect(isGalleryItemFile({ type })).toBe(false),
-    );
+    it.each([
+        ["image/png", "m.image"],
+        ["video/webm", "m.video"],
+        ["audio/ogg", "m.audio"],
+        ["application/pdf", "m.file"],
+        ["", "m.file"],
+    ])("should classify %s as %s", (type, expected) => {
+        expect(galleryItemTypeForFile({ type })).toBe(expected);
+        expect(isVisualGalleryItemType(expected)).toBe(["m.image", "m.video"].includes(expected));
+    });
+    it("should use original names only for nonvisual galleries", () => {
+        const content = createGalleryEventContent(
+            [
+                { ...image, itemtype: MsgType.File, body: "report.pdf" },
+                { ...image, itemtype: MsgType.Audio, body: "1sec.ogg" },
+            ],
+            null,
+        );
+        expect(getNonVisualGalleryFallbackText(content)).toBe("report.pdf, 1sec.ogg");
+        expect(getNonVisualGalleryFallbackText({ ...content, itemtypes: [image] })).toBeNull();
+    });
 
     it.each([GALLERY_MSGTYPE, STABLE_GALLERY_MSGTYPE])("should accept gallery type %s", (msgtype) => {
         const content = gallery({ msgtype });
@@ -202,9 +217,17 @@ describe("MediaCaptionContent galleries", () => {
             ).itemtypes,
         ).toHaveLength(length);
     });
-    it.each([MsgType.Audio, MsgType.File, "unknown"])("should reject outgoing %s items", (itemtype) => {
+    it.each(["unknown"])("should reject outgoing %s items", (itemtype) => {
         expect(() => createGalleryEventContent([image, { ...image, itemtype }], null)).toThrow(TypeError);
     });
+    it.each([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File])(
+        "should send outgoing %s items",
+        (itemtype) => {
+            expect(createGalleryEventContent([image, { ...image, itemtype }], null).itemtypes[1].itemtype).toBe(
+                itemtype,
+            );
+        },
+    );
     it("should reject malformed outgoing media", () => {
         expect(() => createGalleryEventContent([image, { ...image, url: undefined }], null)).toThrow(TypeError);
     });

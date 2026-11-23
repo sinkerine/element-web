@@ -61,7 +61,7 @@
           export CI=1
           container=$(docker run --rm -d --shm-size=1g \
               -p 127.0.0.1::3000 -e PORT=3000 \
-              ghcr.io/element-hq/element-web/playwright-server@sha256:94c53013f64a536b739cdcbda282b81bf2cb857f380b3a70eed5e6b374c9026d)
+              ghcr.io/element-hq/element-web/playwright-server@sha256:bcad38fd948173ac7b4384a06f564880ad3570ff8a95ff392c43b3033564f0d2)
           trap 'docker stop "$container" >/dev/null' EXIT
           binding=$(docker port "$container" 3000/tcp)
           export PW_TEST_CONNECT_WS_ENDPOINT="http://127.0.0.1:''${binding##*:}"

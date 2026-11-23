@@ -100,7 +100,6 @@ import { ThreadResultDetails } from "./ThreadResultDetails";
 import { TooltipOption } from "./TooltipOption";
 import { isLocalRoom } from "../../../../utils/localRoom/isLocalRoom";
 import RoomAvatar from "../../avatars/RoomAvatar";
-import { useFeatureEnabled } from "../../../../hooks/useSettings";
 import { filterBoolean } from "../../../../utils/arrays";
 import { transformSearchTerm } from "../../../../utils/SearchInput";
 import { Filter } from "./Filter";
@@ -272,8 +271,8 @@ export const useWebSearchMetrics = (numResults: number, queryLength: number, via
     }, [numResults, queryLength, viaSpotlight]);
 };
 
-const findVisibleRooms = (cli: MatrixClient, msc3946ProcessDynamicPredecessor: boolean): Room[] => {
-    return cli.getVisibleRooms(msc3946ProcessDynamicPredecessor).filter((room) => {
+const findVisibleRooms = (cli: MatrixClient): Room[] => {
+    return cli.getVisibleRooms().filter((room) => {
         // Do not show local rooms
         if (isLocalRoom(room)) return false;
 
@@ -336,7 +335,6 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         const memberScores = buildMemberScores(cli);
         return compareMembers(activityScores, memberScores);
     }, [cli]);
-    const msc3946ProcessDynamicPredecessor = useFeatureEnabled("feature_dynamic_room_predecessors");
 
     const ownInviteLink = makeUserPermalink(cli.getUserId()!);
     const [inviteLinkCopied, setInviteLinkCopied] = useState<boolean>(false);
@@ -541,10 +539,7 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
     const profilePending = peopleSearchEnabled && (profileLoading || !isProfileSettledForCurrentKey);
     const anyRemotePending = publicDirectoryPending || peoplePending || profilePending || messagePending;
 
-    const visibleRooms = useMemo(
-        () => findVisibleRooms(cli, msc3946ProcessDynamicPredecessor),
-        [cli, msc3946ProcessDynamicPredecessor],
-    );
+    const visibleRooms = useMemo(() => findVisibleRooms(cli), [cli]);
     const joinedRoomIds = useMemo(() => new Set(visibleRooms.map((room) => room.roomId)), [visibleRooms]);
 
     const possibleResults = useMemo<Result[]>(() => {

@@ -178,6 +178,48 @@ describe("<MImageReplyBody />", () => {
         },
     );
 
+    it("should show Gallery for a file-first reply without resolving the file", async () => {
+        const sourceUrl = vi.fn(() => {
+            throw new Error("file source must remain lazy");
+        });
+        const sourceBlob = vi.fn(() => {
+            throw new Error("file bytes must remain lazy");
+        });
+        const helper = {
+            media: { isEncrypted: true },
+            thumbnailUrl: { value: Promise.resolve(null) },
+            sourceUrl: {
+                get value() {
+                    return sourceUrl();
+                },
+            },
+            sourceBlob: {
+                get value() {
+                    return sourceBlob();
+                },
+            },
+        } as unknown as MediaEventHelper;
+        mockedMediaFromContent.mockReturnValue({
+            thumbnailHttp: null,
+            srcHttp: "https://server/file",
+            isEncrypted: false,
+        } as unknown as ReturnType<typeof mockedMediaFromContent>);
+        const mxEvent = createEvent({
+            body: "caption",
+            content: {
+                msgtype: "dm.filament.gallery",
+                itemtypes: [
+                    { itemtype: "m.file", body: "report.pdf", url: "mxc://server/pdf" },
+                    { itemtype: "m.audio", body: "sound.ogg", url: "mxc://server/audio" },
+                ],
+            },
+        });
+        render(<MImageReplyBody mxEvent={mxEvent} mediaEventHelper={helper} />);
+        await waitFor(() => expect(screen.getByText("Gallery")).toBeInTheDocument());
+        expect(sourceUrl).not.toHaveBeenCalled();
+        expect(sourceBlob).not.toHaveBeenCalled();
+    });
+
     const renderBase = ({
         timelineRenderingType = TimelineRenderingType.Room,
         overrides = {},

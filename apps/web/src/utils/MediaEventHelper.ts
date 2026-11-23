@@ -10,13 +10,21 @@ import { MatrixEvent, EventType, MsgType } from "matrix-js-sdk/src/matrix";
 import { type ImageContent, type MediaEventContent } from "matrix-js-sdk/src/types";
 import { logger } from "matrix-js-sdk/src/logger";
 
-import { galleryItemToMediaContent, isGalleryContent } from "./MediaCaptionContent";
+import {
+    galleryItemToMediaContent,
+    getMediaCaption,
+    isGalleryContent,
+    isVisualGalleryItemType,
+} from "./MediaCaptionContent";
 import { LazyValue } from "./LazyValue";
 import { type Media, mediaFromContent } from "../customisations/Media";
 import { decryptFile } from "./DecryptFile";
 import { type IDestroyable } from "./IDestroyable";
 import { getBlobSafeMimeType } from "./blobs.ts";
 import { queryUploadedMediaCache } from "./UploadedMediaCache";
+
+// Consider this list of message types as "media".
+const MEDIA_MSG_TYPES: string[] = [MsgType.Image, MsgType.File, MsgType.Audio, MsgType.Video];
 
 // TODO: We should consider caching the blobs. https://github.com/vector-im/element-web/issues/17192
 
@@ -150,13 +158,21 @@ export class MediaEventHelper implements IDestroyable {
         if (event.getType() !== EventType.RoomMessage) return false;
 
         const content = event.getContent();
-        const mediaMsgTypes: string[] = [MsgType.Video, MsgType.Audio, MsgType.Image, MsgType.File];
         if (isGalleryContent(content)) return true;
-        if (mediaMsgTypes.includes(content.msgtype!)) return true;
+        if (MEDIA_MSG_TYPES.includes(content.msgtype!)) return true;
         if (typeof content.url === "string") return true;
 
         // Finally, it's probably not media
         return false;
+    }
+
+    /**
+     * Determine if the media event in question has a caption
+     * @returns `true` if the event is an image, file, audio or video message with a caption, otherwise `false`.
+     */
+    public static hasCaption(event: MatrixEvent): boolean {
+        const content = event.getContent();
+        return (isGalleryContent(content) || MEDIA_MSG_TYPES.includes(content.msgtype!)) && !!getMediaCaption(content);
     }
 
     /**
@@ -169,7 +185,7 @@ export class MediaEventHelper implements IDestroyable {
         if (event.isRedacted()) return false;
         const content = event.getContent();
         const hideTypes: string[] = [MsgType.Video, MsgType.Image];
-        if (isGalleryContent(content)) return true;
+        if (isGalleryContent(content)) return content.itemtypes.some((item) => isVisualGalleryItemType(item.itemtype));
         if (hideTypes.includes(content.msgtype!)) return true;
         return false;
     }

@@ -462,7 +462,7 @@ test.describe("Attachment captions", () => {
             await page.getByTestId("timeline").dispatchEvent("drop", { dataTransfer: data });
             await data.dispose();
             await expect(dialog).toHaveAccessibleName("2 items selected");
-            const selected = dialog.getByRole("list", { name: "Selected media" });
+            const selected = dialog.getByRole("list", { name: "Selected files" });
             await expect(selected.getByRole("listitem")).toHaveCount(2);
             await expect(selected.getByRole("img", { name: "riot.png", exact: true })).toHaveAttribute("src", /^blob:/);
             await expect(selected.getByLabel("5secvid.webm", { exact: true })).toHaveAttribute("src", /^blob:/);
@@ -509,7 +509,7 @@ test.describe("Attachment captions", () => {
                 )
                 .toMatchObject([expected]);
         });
-        await test.step("Composer drop, Add rejection and removal preserve the draft on Cancel", async () => {
+        await test.step("Composer drop, Add and removal preserve the draft on Cancel", async () => {
             await composer.fill("keep me");
             const data = await transfer(["element.png"]);
             await page
@@ -521,10 +521,9 @@ test.describe("Attachment captions", () => {
                 dialog.getByRole("button", { name: "Add", exact: true }).click(),
             ]);
             await chooser.setFiles([getSampleFilePath("riot.png"), getSampleFilePath("upload-first.ogg")]);
-            await expect(dialog).toHaveAccessibleName("2 images selected");
-            await expect(dialog.getByRole("alert")).toHaveText(
-                "Only images and videos can be added here. Skipped: upload-first.ogg",
-            );
+            await expect(dialog).toHaveAccessibleName("3 items selected");
+            await expect(dialog.getByRole("alert")).toHaveCount(0);
+            await dialog.getByRole("button", { name: "Remove upload-first.ogg", exact: true }).click();
             await dialog.getByRole("button", { name: "Remove riot.png", exact: true }).click();
             await expect(dialog).toHaveAccessibleName("Send an image");
             await expect(dialog.getByRole("checkbox", { name: "Group items" })).toHaveCount(0);
@@ -552,30 +551,24 @@ test.describe("Attachment captions", () => {
             await expect(composer).toHaveText("keep me");
             await composer.fill("");
         });
-        await test.step("Mixed selection confirms media first then legacy audio without a second caption", async () => {
+        await test.step("Mixed selection sends one gallery with a shared caption", async () => {
             await page.getByLabel("User menu").hover();
             await app.setComposerInputFiles("room", [
                 getSampleFilePath("riot.png"),
                 getSampleFilePath("upload-first.ogg"),
             ]);
-            await expect(dialog).toHaveAccessibleName("Send an image");
+            await expect(dialog).toHaveAccessibleName("2 items selected");
             await caption.fill("mixed caption");
             await dialog.getByRole("button", { name: "Send", exact: true }).click();
-            await expect(dialog).toHaveAccessibleName("Upload files");
-            await expect(caption).toHaveCount(0);
-            await dialog.getByRole("button", { name: "Upload", exact: true }).click();
-            await expect.poll(async () => (await events()).length).toBe(4);
-            const sent = await events();
-            expect(sent[2].content).toMatchObject({
-                msgtype: "m.image",
-                filename: "riot.png",
+            await expect(page.getByRole("dialog", { name: "Upload files", exact: true })).toHaveCount(0);
+            await expect.poll(async () => (await events()).length).toBe(3);
+            expect((await events())[2].content).toMatchObject({
+                msgtype: "dm.filament.gallery",
                 body: "mixed caption",
-                url: expect.stringMatching(/^mxc:\/\//),
-            });
-            expect(sent[3].content).toMatchObject({
-                msgtype: "m.audio",
-                body: "upload-first.ogg",
-                url: expect.stringMatching(/^mxc:\/\//),
+                itemtypes: [
+                    { itemtype: "m.image", body: "riot.png", url: expect.stringMatching(/^mxc:\/\//) },
+                    { itemtype: "m.audio", body: "upload-first.ogg", url: expect.stringMatching(/^mxc:\/\//) },
+                ],
             });
         });
         await test.step("A thread gallery retains the root relation and shared caption", async () => {
@@ -644,7 +637,7 @@ test.describe("Attachment captions", () => {
         ]);
         await chooser.setFiles({ name: "oversized.png", mimeType: "image/png", buffer: Buffer.alloc(100_001) });
         await expect(dialog.getByRole("alert")).toHaveText("Too large to upload: oversized.png");
-        await expect(dialog.getByRole("list", { name: "Selected media" }).getByRole("listitem")).toHaveCount(1);
+        await expect(dialog.getByRole("list", { name: "Selected files" }).getByRole("listitem")).toHaveCount(1);
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     });
 
@@ -874,7 +867,7 @@ test.describe("Attachment captions", () => {
             ]);
             await chooser.setFiles([getSampleFilePath("element.png")]);
             await expect(dialog).toHaveAccessibleName("2 images selected");
-            await expect(dialog.getByRole("list", { name: "Selected media" }).getByRole("listitem")).toHaveCount(2);
+            await expect(dialog.getByRole("list", { name: "Selected files" }).getByRole("listitem")).toHaveCount(2);
             await caption.fill("Added gallery caption");
             await caption.press("Enter");
             const event = await sent(4);

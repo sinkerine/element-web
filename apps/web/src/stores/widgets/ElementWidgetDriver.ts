@@ -64,7 +64,6 @@ import { navigateToPermalink } from "../../utils/permalinks/navigator";
 import { SDKContextClass } from "../../contexts/SDKContextClass";
 import { ModuleApi } from "../../modules/Api";
 import { toWidgetDescriptor } from "../../modules/WidgetLifecycleApi";
-import SettingsStore from "../../settings/SettingsStore";
 import { mediaFromMxc } from "../../customisations/Media";
 import SdkConfig from "../../SdkConfig.ts";
 
@@ -430,14 +429,13 @@ export class ElementWidgetDriver extends WidgetDriver {
         targetRoomId: string | null = null,
     ): Promise<ISendDelayedEventDetails> {
         const { client, roomId } = this.getSendEventTarget(targetRoomId);
-        const delayOpts = { delay };
 
         let r: SendDelayedEventResponse | null;
         if (stateKey !== null) {
             // state event
             r = await client._unstable_sendDelayedStateEvent(
                 roomId,
-                delayOpts,
+                delay,
                 eventType as keyof StateEvents,
                 content satisfies StateEvents[keyof StateEvents],
                 stateKey,
@@ -446,7 +444,7 @@ export class ElementWidgetDriver extends WidgetDriver {
             // message event
             r = await client._unstable_sendDelayedEvent(
                 roomId,
-                delayOpts,
+                delay,
                 null,
                 eventType as keyof TimelineEvents,
                 content as TimelineEvents[keyof TimelineEvents],
@@ -474,7 +472,7 @@ export class ElementWidgetDriver extends WidgetDriver {
         const r = await client._unstable_sendStickyDelayedEvent(
             roomId,
             stickyDurationMs,
-            { delay },
+            delay,
             null,
             eventType as keyof TimelineEvents,
             content as TimelineEvents[keyof TimelineEvents] & { msc4354_sticky_key: string },
@@ -538,7 +536,16 @@ export class ElementWidgetDriver extends WidgetDriver {
                     const content = userContentMap[deviceId];
                     const stringifiedContent = JSON.stringify(content);
                     invertedContentMap[stringifiedContent] = invertedContentMap[stringifiedContent] || [];
-                    invertedContentMap[stringifiedContent].push({ userId, deviceId });
+                    // "*" means every device, which the server expands for plaintext sends
+                    // but we have to for encrypted ones
+                    let deviceIds = [deviceId];
+                    if (deviceId === "*") {
+                        const devices = await crypto.getUserDeviceInfo([userId], true);
+                        deviceIds = [...(devices.get(userId)?.keys() ?? [])];
+                    }
+                    for (const id of deviceIds) {
+                        invertedContentMap[stringifiedContent].push({ userId, deviceId: id });
+                    }
                 }
             }
 
@@ -769,7 +776,7 @@ export class ElementWidgetDriver extends WidgetDriver {
         data: IRtcLivekitGetTokenFromWidgetRequestData,
     ): Promise<IRtcLivekitGetTokenFromWidgetResponseData> {
         // Errors are re-thrown so that MatrixErrors reach the widget as matrix_api_error details
-        return { ...(await MatrixClientPeg.safeGet()._unstable_getLivekitToken(data)) };
+        return { ...(await MatrixClientPeg.safeGet().getLivekitToken(data)) };
     }
 
     /**
@@ -868,7 +875,7 @@ export class ElementWidgetDriver extends WidgetDriver {
      */
     public getKnownRooms(): string[] {
         return MatrixClientPeg.safeGet()
-            .getVisibleRooms(SettingsStore.getValue("feature_dynamic_room_predecessors"))
+            .getVisibleRooms()
             .map((r) => r.roomId);
     }
 

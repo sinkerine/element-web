@@ -25,7 +25,7 @@ export const STABLE_GALLERY_MSGTYPE = "m.gallery";
 /** Gallery message types accepted on receipt. */
 export const GALLERY_MSGTYPES: ReadonlySet<string> = new Set([GALLERY_MSGTYPE, STABLE_GALLERY_MSGTYPE]);
 /** Media types eligible for outgoing gallery grouping. */
-export const GALLERY_ITEM_MSGTYPES: ReadonlySet<string> = new Set([MsgType.Image, MsgType.Video]);
+export const GALLERY_ITEM_MSGTYPES: ReadonlySet<string> = new Set(CAPTIONABLE_MSGTYPES);
 /** Maximum number of items in an outgoing gallery. */
 export const MAX_GALLERY_ITEMS = 60;
 
@@ -50,9 +50,27 @@ export interface GalleryEventContent extends IContent {
     itemtypes: GalleryItemContent[];
 }
 
-/** Whether a File or MIME holder is an image or video eligible for gallery grouping. */
-export function isGalleryItemFile(file: { type: string }): boolean {
-    return /^(image|video)\/[^\s]+$/i.test(file.type);
+/** Item kinds rendered by gallery views. */
+export type GalleryItemType = MsgType.Image | MsgType.Video | MsgType.Audio | MsgType.File;
+
+/** The gallery item type implied by a file's MIME type, before processing fallback. */
+export function galleryItemTypeForFile(file: { type: string }): GalleryItemType {
+    if (file.type.startsWith("image/")) return MsgType.Image;
+    if (file.type.startsWith("audio/")) return MsgType.Audio;
+    if (file.type.startsWith("video/")) return MsgType.Video;
+    return MsgType.File;
+}
+
+/** Whether an item belongs in the visual grid. */
+export function isVisualGalleryItemType(itemtype: string): boolean {
+    return itemtype === MsgType.Image || itemtype === MsgType.Video;
+}
+
+/** Comma-joined original names, or null when the gallery has visual items. */
+export function getNonVisualGalleryFallbackText(content: GalleryEventContent): string | null {
+    return content.itemtypes.some((item) => isVisualGalleryItemType(item.itemtype))
+        ? null
+        : content.itemtypes.map((item) => item.filename || item.body).join(", ");
 }
 
 function isGalleryItemContent(item: unknown): item is GalleryItemContent {
@@ -112,7 +130,7 @@ export function createGalleryEventContent(
         throw new RangeError(`Galleries require 2 to ${MAX_GALLERY_ITEMS} items`);
     }
     if (!items.every((item) => isGalleryItemContent(item) && GALLERY_ITEM_MSGTYPES.has(item.itemtype))) {
-        throw new TypeError("Outgoing galleries require valid image or video items");
+        throw new TypeError("Outgoing galleries require valid attachment items");
     }
     return withMediaCaption({ msgtype: GALLERY_MSGTYPE, body: "", itemtypes: [...items] }, "", caption);
 }

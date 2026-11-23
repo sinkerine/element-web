@@ -47,6 +47,22 @@ describe("MediaEventHelper", () => {
     });
 
     describe("gallery items", () => {
+        it.each([false, true])("should hide only galleries with visuals (visual=%s)", (visual) => {
+            const itemtypes = [
+                { itemtype: "m.file", body: "report.pdf", url: "mxc://server/pdf" },
+                { itemtype: "m.audio", body: "sound.ogg", url: "mxc://server/audio" },
+            ];
+            if (visual) itemtypes.push({ itemtype: "m.image", body: "photo.png", url: "mxc://server/image" });
+            const event = new MatrixEvent({
+                type: "m.room.message",
+                content: {
+                    msgtype: GALLERY_MSGTYPE,
+                    body: "",
+                    itemtypes,
+                },
+            });
+            expect(MediaEventHelper.canHide(event)).toBe(visual);
+        });
         afterEach(() => {
             vi.restoreAllMocks();
         });
@@ -205,6 +221,29 @@ describe("MediaEventHelper", () => {
                 expect(MediaEventHelper.canHide(event(type))).toBe(["m.image", "m.video"].includes(type));
             }
         });
+    });
+
+    it.each([
+        ["captioned image", { msgtype: "m.image", filename: "image.png", body: "A caption" }, true],
+        ["captioned file", { msgtype: "m.file", filename: "doc.pdf", body: "A caption" }, true],
+        ["image without filename", { msgtype: "m.image", body: "image.png" }, false],
+        ["image whose body is its filename", { msgtype: "m.image", filename: "image.png", body: "image.png" }, false],
+        ["text message", { msgtype: "m.text", filename: "image.png", body: "Hello" }, false],
+    ])("hasCaption returns the expected value for a %s", (_, content, expected) => {
+        const event = new MatrixEvent({ type: "m.room.message", content });
+        expect(MediaEventHelper.hasCaption(event)).toBe(expected);
+    });
+
+    it.each(["", "A caption"])("detects a gallery caption (%j)", (body) => {
+        const event = new MatrixEvent({
+            type: "m.room.message",
+            content: {
+                msgtype: GALLERY_MSGTYPE,
+                body,
+                itemtypes: [{ itemtype: "m.image", body: "photo.png", url: "mxc://matrix.org/photo" }],
+            },
+        });
+        expect(MediaEventHelper.hasCaption(event)).toBe(!!body);
     });
 
     describe("for media this client uploaded", () => {

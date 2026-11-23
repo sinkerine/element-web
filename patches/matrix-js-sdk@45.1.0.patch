@@ -1,0 +1,77 @@
+diff --git a/src/client.ts b/src/client.ts
+index 994f4ca..49803e2 100644
+--- a/src/client.ts
++++ b/src/client.ts
+@@ -4056,6 +4056,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+      * ReceiptType.Read are experimental!
+      * @param body - Additional content to send alongside the receipt.
+      * @param unthreaded - An unthreaded receipt will clear room+thread notifications
++     * @param localEcho - Whether to apply the receipt locally before the request completes.
+      * @returns Promise which resolves: to an empty object `{}`
+      * @returns Rejects: with an error response.
+      */
+@@ -4064,6 +4065,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+         receiptType: ReceiptType,
+         body?: Record<string, any>,
+         unthreaded = false,
++        localEcho = true,
+     ): Promise<EmptyObject> {
+         if (this.isGuest()) {
+             return Promise.resolve({}); // guests cannot send receipts so don't bother.
+@@ -4083,7 +4085,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+         const promise = this.http.authedRequest<EmptyObject>(Method.Post, path, undefined, fullBody || {});
+ 
+         const room = this.getRoom(event.getRoomId());
+-        if (room && this.credentials.userId) {
++        if (localEcho && room && this.credentials.userId) {
+             room.addLocalEchoReceipt(this.credentials.userId, event, receiptType, unthreaded);
+         }
+         return promise;
+@@ -4093,6 +4095,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+      * Send a read receipt.
+      * @param event - The event that has been read.
+      * @param receiptType - other than ReceiptType.Read are experimental! Optional.
++     * @param unthreaded - An unthreaded receipt will clear room+thread notifications.
++     * @param localEcho - Whether to apply the receipt locally before the request completes.
+      * @returns Promise which resolves: to an empty object `{}`
+      * @returns Rejects: with an error response.
+      */
+@@ -4100,6 +4104,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+         event: MatrixEvent | null,
+         receiptType = ReceiptType.Read,
+         unthreaded = false,
++        localEcho = true,
+     ): Promise<EmptyObject | undefined> {
+         if (!event) return;
+         const eventId = event.getId()!;
+@@ -4108,7 +4113,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+             throw new Error(`Cannot set read receipt to a pending event (${eventId})`);
+         }
+ 
+-        return this.sendReceipt(event, receiptType, {}, unthreaded);
++        return this.sendReceipt(event, receiptType, {}, unthreaded, localEcho);
+     }
+ 
+     /**
+diff --git a/src/models/room.ts b/src/models/room.ts
+index f01b44c..7bf12f2 100644
+--- a/src/models/room.ts
++++ b/src/models/room.ts
+@@ -1631,6 +1631,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+         return type;
+     }
+ 
++    /**
++     * Reset total and highlight notification counts for every thread, including threads
++     * whose timelines have not been loaded. Call after successfully marking the room as read.
++     */
++    public resetThreadUnreadNotificationCount(): void {
++        for (const threadId of this.threadNotifications.keys()) {
++            this.setThreadUnreadNotificationCount(threadId, NotificationCountType.Highlight, 0);
++            this.setThreadUnreadNotificationCount(threadId, NotificationCountType.Total, 0);
++        }
++    }
++
+     /**
+      * Resets the total thread notifications for all threads in this room to zero,
+      * excluding any threads whose IDs are given in `exceptThreadIds`.

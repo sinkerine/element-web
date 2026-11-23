@@ -105,38 +105,64 @@ test.describe("Composer", () => {
 
                 test("autocomplete behaviour tests", async ({ page, app, bot: bob }) => {
                     // Set up a private room so we have another user to mention
-                    await app.client.createRoom({
+                    const roomId = await app.client.createRoom({
                         is_direct: true,
                         invite: [bob.credentials!.userId],
                     });
                     await app.viewRoomByName("Bob");
+                    const composer = app.getComposer().getByRole("textbox");
+                    const sentMessages = () =>
+                        app.client.evaluate(
+                            (client, id) =>
+                                client
+                                    .getRoom(id)!
+                                    .getLiveTimeline()
+                                    .getEvents()
+                                    .filter(
+                                        (event) =>
+                                            event.getSender() === client.getUserId() &&
+                                            event.getType() === "m.room.message" &&
+                                            event.status === null &&
+                                            event.getId()?.startsWith("$"),
+                                    )
+                                    .map((event) => event.getContent()),
+                            roomId,
+                        );
+                    const sendAndWaitForClear = async (count: number): Promise<void> => {
+                        await app.getComposer().getByRole("button", { name: "Send message", exact: true }).click();
+                        // Sending resets the editor asynchronously; observe its server echo before entering the next draft.
+                        await expect.poll(async () => (await sentMessages()).length).toBe(count);
+                        await expect(composer).toBeEmpty();
+                        await expect(composer).toBeFocused();
+                    };
 
                     // Select plain text mode after composer is ready
                     await expect(page.locator("div[contenteditable=true]")).toBeVisible();
                     await page.getByRole("button", { name: "Hide formatting" }).click();
 
                     // Typing a single @ does not display the autocomplete menu and contents
-                    await page.getByRole("textbox").press("@");
+                    await composer.press("@");
                     await expect(page.getByTestId("autocomplete-wrapper")).toBeEmpty();
 
                     // Entering the first letter of the other user's name opens the autocomplete...
-                    await page.getByRole("textbox").pressSequentially(bob.credentials!.displayName!.slice(0, 1));
+                    await composer.pressSequentially(bob.credentials!.displayName!.slice(0, 1));
                     // ...with the other user name visible, and clicking that username...
                     await page.getByTestId("autocomplete-wrapper").getByText(bob.credentials!.displayName!).click();
                     // ...inserts the username into the composer
-                    const pill = page.getByRole("textbox").getByText(bob.credentials!.displayName!, { exact: false });
+                    const pill = composer.getByText(bob.credentials!.displayName!, { exact: false });
                     await expect(pill).toHaveAttribute("contenteditable", "false");
                     await expect(pill).toHaveAttribute("data-mention-type", "user");
 
                     // Send the message to clear the composer
-                    await page.getByRole("button", { name: "Send message" }).click();
+                    await sendAndWaitForClear(1);
 
                     // Typing an @, then other user's name, then trailing space closes the autocomplete
-                    await page.getByRole("textbox").pressSequentially(`@${bob.credentials!.displayName!} `);
+                    await composer.pressSequentially(`@${bob.credentials!.displayName!} `);
                     await expect(page.getByTestId("autocomplete-wrapper")).toBeEmpty();
 
                     // Send the message to clear the composer
-                    await page.getByRole("button", { name: "Send message" }).click();
+                    await sendAndWaitForClear(2);
+                    expect((await sentMessages())[1].body.trim()).toBe(`@${bob.credentials!.displayName!}`);
 
                     // Moving the cursor back to an "incomplete" mention opens the autocomplete
                     await page
@@ -144,15 +170,15 @@ test.describe("Composer", () => {
                         .pressSequentially(`initial text @${bob.credentials!.displayName!.slice(0, 1)} abc`);
                     await expect(page.getByTestId("autocomplete-wrapper")).toBeEmpty();
                     // Move the cursor left by 4 to put it to: `@B| abc`, check autocomplete displays
-                    await page.getByRole("textbox").press("ArrowLeft");
-                    await page.getByRole("textbox").press("ArrowLeft");
-                    await page.getByRole("textbox").press("ArrowLeft");
-                    await page.getByRole("textbox").press("ArrowLeft");
+                    await composer.press("ArrowLeft");
+                    await composer.press("ArrowLeft");
+                    await composer.press("ArrowLeft");
+                    await composer.press("ArrowLeft");
                     await expect(page.getByTestId("autocomplete-wrapper")).not.toBeEmpty();
 
                     // Selecting the autocomplete option using Enter inserts it into the composer
-                    await page.getByRole("textbox").press("Enter");
-                    const pill2 = page.getByRole("textbox").getByText(bob.credentials!.displayName!, { exact: false });
+                    await composer.press("Enter");
+                    const pill2 = composer.getByText(bob.credentials!.displayName!, { exact: false });
                     await expect(pill2).toHaveAttribute("contenteditable", "false");
                     await expect(pill2).toHaveAttribute("data-mention-type", "user");
                 });
