@@ -587,7 +587,7 @@ async function combinedPagination(
     // local indexes turn or the local index has exhausted its results.
     if (searchResult.serverSideNextBatch && (oldestEventFrom === "local" || !searchArgs?.next_batch)) {
         const body = { body: searchResult._query!, next_batch: searchResult.serverSideNextBatch };
-        serverSideResult = await client.search(body);
+        serverSideResult = await client.search(body, searchResult.abortSignal);
     }
 
     const serverEvents: IResultRoomEvents | undefined = serverSideResult?.search_categories.room_events;

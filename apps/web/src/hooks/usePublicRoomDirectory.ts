@@ -12,7 +12,7 @@ import {
     type IPublicRoomsChunkRoom,
     type IRoomDirectoryOptions,
 } from "matrix-js-sdk/src/matrix";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { type IPublicRoomDirectoryConfig } from "../components/views/directory/NetworkDropdown";
 import { MatrixClientPeg } from "../MatrixClientPeg";
@@ -57,21 +57,34 @@ export const usePublicRoomDirectory = (): {
     const [ready, setReady] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<Error | true | undefined>();
+    const requestIdRef = useRef(0);
 
     const [updateQuery, updateResult] = useLatestResult<IRoomDirectoryOptions, IPublicRoomsChunkRoom[]>(setPublicRooms);
 
     const showNsfwPublicRooms = useSettingValue("SpotlightSearch.showNsfwPublicRooms");
 
-    async function initProtocols(): Promise<void> {
+    async function initProtocols(isUnmounted: () => boolean): Promise<void> {
         if (!MatrixClientPeg.get()) {
             // We may not have a client yet when invoked from welcome page
-            setReady(true);
+            if (!isUnmounted()) {
+                setReady(true);
+            }
         } else if (thirdParty) {
-            setProtocols(thirdParty);
+            if (!isUnmounted()) {
+                setProtocols(thirdParty);
+            }
         } else {
-            const response = await MatrixClientPeg.safeGet().getThirdpartyProtocols();
-            thirdParty = response;
-            setProtocols(response);
+            try {
+                const response = await MatrixClientPeg.safeGet().getThirdpartyProtocols();
+                thirdParty = response;
+                if (!isUnmounted()) {
+                    setProtocols(response);
+                }
+            } catch (e) {
+                if (!isUnmounted()) {
+                    console.warn("Could not fetch thirdparty protocols", e);
+                }
+            }
         }
     }
 
@@ -85,6 +98,7 @@ export const usePublicRoomDirectory = (): {
 
     const search = useCallback(
         async ({ limit = 20, query, roomTypes }: IPublicRoomsOpts): Promise<boolean> => {
+            const reqId = ++requestIdRef.current;
             const opts: IRoomDirectoryOptions = { limit };
 
             if (config?.roomServer != MatrixClientPeg.safeGet().getDomain()) {
@@ -100,35 +114,52 @@ export const usePublicRoomDirectory = (): {
             if (query || roomTypes) {
                 opts.filter = {
                     generic_search_term: query,
-                    room_types:
-                        roomTypes &&
-                        (await MatrixClientPeg.safeGet().doesServerSupportUnstableFeature("org.matrix.msc3827.stable"))
-                            ? Array.from<RoomType | null>(roomTypes)
-                            : undefined,
                 };
             }
 
+            if (requestIdRef.current !== reqId) return false;
             updateQuery(opts);
             setLoading(true);
             setError(undefined);
             try {
+                if (opts.filter && roomTypes) {
+                    const supportsMsc3827 =
+                        await MatrixClientPeg.safeGet().doesServerSupportUnstableFeature("org.matrix.msc3827.stable");
+                    if (requestIdRef.current !== reqId) return false;
+                    opts.filter.room_types = supportsMsc3827 ? Array.from<RoomType | null>(roomTypes) : undefined;
+                }
                 const { chunk } = await MatrixClientPeg.safeGet().publicRooms(opts);
+                if (requestIdRef.current !== reqId) return false;
                 updateResult(opts, showNsfwPublicRooms ? chunk : chunk.filter(cheapNsfwFilter));
                 return true;
             } catch (e) {
+                if (requestIdRef.current !== reqId) return false;
                 setError(e instanceof Error ? e : true);
                 console.error("Could not fetch public rooms for params", opts, e);
                 updateResult(opts, []);
                 return false;
             } finally {
-                setLoading(false);
+                if (requestIdRef.current === reqId) {
+                    setLoading(false);
+                }
             }
         },
         [config, updateQuery, updateResult, showNsfwPublicRooms],
     );
 
     useEffect(() => {
-        void initProtocols();
+        const reqRef = requestIdRef;
+        return () => {
+            reqRef.current += 1;
+        };
+    }, []);
+
+    useEffect(() => {
+        let unmounted = false;
+        void initProtocols(() => unmounted);
+        return () => {
+            unmounted = true;
+        };
     }, []);
 
     useEffect(() => {

@@ -8,7 +8,7 @@ Please see LICENSE files in the repository root for full details.
 
 // @vitest-environment happy-dom
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { waitFor, renderHook, act } from "test-utils-rtl";
 import { type MatrixClient } from "matrix-js-sdk/src/matrix";
 import { stubClient } from "test-utils";
@@ -84,5 +84,44 @@ describe("useUserDirectory", () => {
 
         expect(result.current.loading).toBe(false);
         expect(result.current.users).toEqual([]);
+    });
+
+    it("ignores late fulfillment and rejection after unmount", async () => {
+        const consoleErrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        let resolveSearch!: (val: {
+            results: Array<{ user_id: string; display_name: string }>;
+            limited: boolean;
+        }) => void;
+        cli.searchUserDirectory = () =>
+            new Promise((resolve) => {
+                resolveSearch = resolve;
+            });
+
+        const view1 = render();
+        let p1!: Promise<boolean>;
+        act(() => {
+            p1 = view1.result.current.search({ limit: 10, query: "bob" });
+        });
+        view1.unmount();
+
+        resolveSearch({ results: [{ user_id: "@bob:matrix.org", display_name: "Bob" }], limited: false });
+        await expect(p1).resolves.toBe(false);
+
+        let rejectSearch!: (err: Error) => void;
+        cli.searchUserDirectory = () =>
+            new Promise((_resolve, reject) => {
+                rejectSearch = reject;
+            });
+        const view2 = render();
+        let p2!: Promise<boolean>;
+        act(() => {
+            p2 = view2.result.current.search({ limit: 10, query: "bob" });
+        });
+        view2.unmount();
+
+        rejectSearch(new Error("late failure"));
+        await expect(p2).resolves.toBe(false);
+        expect(consoleErrSpy).not.toHaveBeenCalled();
+        consoleErrSpy.mockRestore();
     });
 });
