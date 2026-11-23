@@ -197,3 +197,18 @@ Keep comments short and relevant.
 ## Pull requests
 
 - Don't open PR. This should be done by the human, not the agent.
+
+## E2E resource declarations
+
+Approved by user (`ask_user`, 2026-11-22; see run dir `approval.md`):
+
+```qex-e2e playwright-spotlight
+{
+  "resources": {
+    "cpu": 4,
+    "mem": "6GiB"
+  },
+  "timeout": "15m",
+  "locks": ["element-web-e2e"]
+}
+```
