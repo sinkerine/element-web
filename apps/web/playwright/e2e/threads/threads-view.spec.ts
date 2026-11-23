@@ -41,33 +41,27 @@ test.describe("Threads view", () => {
                 ),
             )
             .toBe(true);
-        const threads = page
-            .getByRole("navigation", { name: "Spaces" })
-            .getByRole("button", { name: "Threads", exact: true });
-        const before = await threads.boundingBox();
-        await threads.click();
+        await page.keyboard.press("Alt+Shift+t");
         await expect(page).toHaveURL(/#\/threads$/);
         await expect(page.getByRole("heading", { name: "Second room › Thread" })).toBeVisible();
         await expect(page.getByRole("heading", { name: "Thread", exact: true })).toHaveCount(0);
         const list = page.getByRole("region", { name: "Threads", exact: true });
         expect((await list.boundingBox())?.width).toBe(400);
         await expect(page.getByRole("separator", { name: "New" })).toBeVisible();
-        expect(await threads.boundingBox()).toEqual(before);
         await page.getByRole("button", { name: "Next unread (1)" }).click();
         await expect(page.getByRole("heading", { name: "First room › Thread" })).toBeVisible();
         await expect(page.getByRole("button", { name: "All read" })).toBeDisabled();
         await page.getByRole("button", { name: "Exit", exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`#/room/${original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-        expect(await threads.boundingBox()).toEqual(before);
         await page.keyboard.press("Alt+Shift+t");
         await expect(page).toHaveURL(/#\/threads$/);
-        await threads.focus();
+        await list.focus();
         await page.keyboard.press("Escape");
         await expect(page).toHaveURL(new RegExp(`#/room/${original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-        await threads.click();
+        await page.goto("/#/threads");
         await page.getByRole("button", { name: "Home", exact: true }).click();
         await expect(page).not.toHaveURL(/#\/threads$/);
-        await threads.click();
+        await page.goto("/#/threads");
         await page.getByRole("button", { name: "Thread test space", exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`#/room/${space.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
     });
@@ -83,10 +77,7 @@ test.describe("Threads view", () => {
         const mine = await app.client.sendMessage(myRoom, "My root");
         const other = await bot.sendMessage(otherRoom, "Other root");
         await page.goto(`/#/room/${original}`);
-        await page
-            .getByRole("navigation", { name: "Spaces" })
-            .getByRole("button", { name: "Threads", exact: true })
-            .click();
+        await page.goto("/#/threads");
         await expect(page.getByRole("heading", { name: "You're all caught up" })).toBeVisible();
         await bot.sendMessage(myRoom, "My new reply", mine.event_id);
         await bot.sendMessage(otherRoom, "Other new reply", other.event_id);

@@ -220,4 +220,13 @@ describe("<SpacePanel />", () => {
             expect(baseElement.querySelector("div[aria-label='User menu']")).toBeInTheDocument();
         });
     });
+
+    it("does not render a Threads button in the SpacePanel rail when collapsed or expanded", () => {
+        render(<SpacePanel />);
+        const nav = screen.getByRole("navigation", { name: "Spaces" });
+        expect(within(nav).queryByRole("button", { name: "Threads" })).toBeNull();
+
+        fireEvent.click(within(nav).getByRole("button", { name: /expand/i }));
+        expect(within(nav).queryByRole("button", { name: "Threads" })).toBeNull();
+    });
 });

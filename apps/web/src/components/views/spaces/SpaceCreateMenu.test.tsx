@@ -32,6 +32,9 @@ import * as createRoomModule from "../../../createRoom";
 import SpaceCreateMenu, { createSpace } from "./SpaceCreateMenu";
 import { UIFeature } from "../../../settings/UIFeature";
 import SettingsStore from "../../../settings/SettingsStore";
+import defaultDispatcher from "../../../dispatcher/dispatcher";
+import { Action } from "../../../dispatcher/actions";
+import { Filter } from "../dialogs/spotlight/Filter";
 
 describe("<SpaceCreateMenu />", () => {
     let client: MockedObject<MatrixClient>;
@@ -154,5 +157,20 @@ describe("<SpaceCreateMenu />", () => {
 
         expect(createRoomSpy.mock.calls[0][1]?.createOpts).not.toHaveProperty("name");
         expect(createRoomSpy.mock.calls[0][1]?.createOpts).not.toHaveProperty("topic");
+    });
+
+    it("dispatches OpenSpotlight with Filter.PublicSpaces when clicking Search for public spaces", async () => {
+        client.doesServerSupportUnstableFeature.mockResolvedValue(true);
+        const dispatchSpy = vi.spyOn(defaultDispatcher, "dispatch");
+
+        const { findByRole } = render(<SpaceCreateMenu onFinished={vi.fn()} />, withClientContextRenderOptions(client));
+
+        const searchBtn = await findByRole("button", { name: /Search for public spaces/i });
+        await userEvent.click(searchBtn);
+
+        expect(dispatchSpy).toHaveBeenCalledWith({
+            action: Action.OpenSpotlight,
+            initialFilter: Filter.PublicSpaces,
+        });
     });
 });

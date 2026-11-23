@@ -34,9 +34,9 @@ import {
     getNextUnreadThread,
     getThreadsViewList,
     getThreadLatestEvent,
+    threadDecorationProps,
     type ThreadData,
 } from "../../components/views/spaces/threads-activity-centre/useUnreadThreadRooms";
-import { threadDecorationProps } from "../../components/views/spaces/threads-activity-centre/ThreadsActivityCentre";
 import DecoratedRoomAvatar from "../../components/views/avatars/DecoratedRoomAvatar";
 import { MessagePreviewStore } from "../../stores/message-preview/MessagePreviewStore";
 import { getSenderName } from "../../stores/message-preview/previews/utils";

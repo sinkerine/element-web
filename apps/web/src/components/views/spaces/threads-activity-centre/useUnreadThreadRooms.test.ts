@@ -9,22 +9,18 @@
 // @vitest-environment happy-dom
 
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
-import React from "react";
 import {
     type MatrixClient,
-    MatrixEventEvent,
     NotificationCountType,
     PendingEventOrdering,
     ReceiptType,
     Room,
 } from "matrix-js-sdk/src/matrix";
-import { renderHook, act } from "test-utils-rtl";
 import { muteRoom, stubClient } from "test-utils";
 import { populateThread } from "test-utils/threads";
 
-import MatrixClientContext from "../../../../contexts/MatrixClientContext";
 import { NotificationLevel } from "../../../../stores/notifications/NotificationLevel";
-import { useUnreadThreadRooms } from "./useUnreadThreadRooms";
+import { computeUnreadThreadRooms, threadDecorationProps } from "./useUnreadThreadRooms";
 import SettingsStore from "../../../../settings/SettingsStore";
 
 describe("useUnreadThreadRooms", () => {
@@ -44,8 +40,7 @@ describe("useUnreadThreadRooms", () => {
     });
 
     it("has no notifications with no rooms", async () => {
-        const { result } = renderHook(() => useUnreadThreadRooms(false));
-        const { greatestNotificationLevel, rooms } = result.current;
+        const { greatestNotificationLevel, rooms } = computeUnreadThreadRooms(client, false, false);
 
         expect(greatestNotificationLevel).toBe(NotificationLevel.None);
         expect(rooms.length).toEqual(0);
@@ -64,13 +59,11 @@ describe("useUnreadThreadRooms", () => {
         room.setThreadUnreadNotificationCount(notifThreadInfo.thread.id, NotificationCountType.Total, 0);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { greatestNotificationLevel, rooms, otherThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { greatestNotificationLevel, rooms, otherThreads } = result.current;
 
         expect(otherThreads.length).toEqual(0);
         expect(greatestNotificationLevel).toBe(NotificationLevel.None);
@@ -89,13 +82,11 @@ describe("useUnreadThreadRooms", () => {
         room.setThreadUnreadNotificationCount(notifThreadInfo.thread.id, NotificationCountType.Total, 0);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { greatestNotificationLevel, rooms, otherThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { greatestNotificationLevel, rooms, otherThreads } = result.current;
 
         expect(otherThreads.length).toEqual(1);
         expect(greatestNotificationLevel).toBe(NotificationLevel.Activity);
@@ -118,13 +109,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(true);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { greatestNotificationLevel, rooms, participatingThreads, otherThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { greatestNotificationLevel, rooms, participatingThreads, otherThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(1);
         expect(otherThreads.length).toEqual(0);
@@ -157,13 +146,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(otherInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(false);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads, otherThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads, otherThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(1);
         expect(otherThreads.length).toEqual(0);
@@ -184,13 +171,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(true);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads, otherThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads, otherThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(1);
         // The row renders the muted indicator from this, matching the room list
@@ -214,13 +199,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(false);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads, otherThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads, otherThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(0);
         expect(otherThreads.length).toEqual(0);
@@ -241,13 +224,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(false);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads, otherThreads, greatestNotificationLevel } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads, otherThreads, greatestNotificationLevel } = result.current;
 
         // Highlight makes the thread relevant to the user → My threads, not Other.
         expect(participatingThreads.length).toEqual(1);
@@ -270,23 +251,26 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(true);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
-        );
-
         // Before reading, the thread is listed with its count
-        const before = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        expect(before.result.current.participatingThreads.length).toEqual(1);
-        expect(before.result.current.participatingThreads[0].notificationCount).toEqual(2);
+        const beforeResult = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
+        );
+        expect(beforeResult.participatingThreads.length).toEqual(1);
+        expect(beforeResult.participatingThreads[0].notificationCount).toEqual(2);
 
         // Read the thread: a local echo receipt lands on its latest event, the server count doesn't move
         room.addLocalEchoReceipt(client.getSafeUserId(), threadInfo.thread.events.at(-1)!, ReceiptType.Read);
 
         // Recompute from scratch: the count is still stale, but the thread is gone from the list
-        const after = renderHook(() => useUnreadThreadRooms(true), { wrapper });
+        const afterResult = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
+        );
         expect(room.getThreadUnreadNotificationCount(threadInfo.thread.id, NotificationCountType.Total)).toEqual(2);
-        expect(after.result.current.participatingThreads.length).toEqual(0);
+        expect(afterResult.participatingThreads.length).toEqual(0);
     });
 
     it("exposes the server notification count so the row can display it", async () => {
@@ -300,13 +284,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(true);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(1);
         expect(participatingThreads[0].notificationCount).toEqual(3);
@@ -326,13 +308,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(true);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(1);
         expect(participatingThreads[0].notificationLevel).toEqual(NotificationLevel.Activity);
@@ -358,13 +338,11 @@ describe("useUnreadThreadRooms", () => {
         vi.spyOn(threadInfo.thread, "hasCurrentUserParticipated", "get").mockReturnValue(true);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { participatingThreads } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { participatingThreads } = result.current;
 
         expect(participatingThreads.length).toEqual(1);
     });
@@ -387,58 +365,63 @@ describe("useUnreadThreadRooms", () => {
         room.setThreadUnreadNotificationCount(highlightThreadInfo.thread.id, NotificationCountType.Highlight, 1);
 
         client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-        const wrapper = ({ children }: { children: React.ReactNode }) => (
-            <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+        const { greatestNotificationLevel, rooms } = computeUnreadThreadRooms(
+            client,
+            false,
+            Boolean(SettingsStore.getValue("Notifications.tac_only_notifications")),
         );
-
-        const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
-        const { greatestNotificationLevel, rooms } = result.current;
 
         expect(greatestNotificationLevel).toBe(NotificationLevel.Highlight);
         expect(rooms.length).toEqual(1);
     });
 
-    describe("updates", () => {
-        beforeEach(() => {
-            vi.useFakeTimers();
-        });
-
-        afterEach(() => {
-            vi.useRealTimers();
-        });
-
-        it("updates on decryption within 1s", async () => {
-            // Setting on so the activity-only initial state is suppressed; we want to verify
-            // the hook recomputes when decryption raises the level to Highlight.
-            vi.spyOn(SettingsStore, "getValue").mockReturnValue(true);
-
-            const notifThreadInfo = await populateThread({
-                room: room,
-                client: client,
-                authorId: "@foo:bar",
-                participantUserIds: ["@fee:bar"],
-            });
-            room.setThreadUnreadNotificationCount(notifThreadInfo.thread.id, NotificationCountType.Total, 0);
-
-            client.getVisibleRooms = vi.fn().mockReturnValue([room]);
-
-            const wrapper = ({ children }: { children: React.ReactNode }) => (
-                <MatrixClientContext.Provider value={client}>{children}</MatrixClientContext.Provider>
+    describe("threadDecorationProps", () => {
+        it("maps a highlight to a mention", () => {
+            expect(threadDecorationProps(NotificationLevel.Highlight, 2, false)).toEqual(
+                expect.objectContaining({
+                    isMention: true,
+                    isNotification: false,
+                    isActivityNotification: false,
+                    count: 2,
+                    hasUnreadCount: true,
+                    muted: false,
+                }),
             );
+        });
 
-            const { result } = renderHook(() => useUnreadThreadRooms(true), { wrapper });
+        it("maps a notification to a counter", () => {
+            expect(threadDecorationProps(NotificationLevel.Notification, 5, false)).toEqual(
+                expect.objectContaining({
+                    isMention: false,
+                    isNotification: true,
+                    isActivityNotification: false,
+                    count: 5,
+                    hasUnreadCount: true,
+                }),
+            );
+        });
 
-            expect(result.current.greatestNotificationLevel).toBe(NotificationLevel.None);
+        it("maps a local-only unread to activity, with no count", () => {
+            expect(threadDecorationProps(NotificationLevel.Activity, 0, false)).toEqual(
+                expect.objectContaining({
+                    isMention: false,
+                    isNotification: false,
+                    isActivityNotification: true,
+                    count: 0,
+                    hasUnreadCount: false,
+                }),
+            );
+        });
 
-            act(() => {
-                room.setThreadUnreadNotificationCount(notifThreadInfo.thread.id, NotificationCountType.Highlight, 1);
-                client.emit(MatrixEventEvent.Decrypted, notifThreadInfo.thread.events[0]);
+        it("passes the muted flag through", () => {
+            expect(threadDecorationProps(NotificationLevel.Activity, 0, true).muted).toBe(true);
+        });
 
-                vi.advanceTimersByTime(1000);
-            });
-
-            expect(result.current.greatestNotificationLevel).toBe(NotificationLevel.Highlight);
+        it("never reports a thread as unsent or invited", () => {
+            const props = threadDecorationProps(NotificationLevel.Highlight, 1, false);
+            expect(props.isUnsentMessage).toBe(false);
+            expect(props.invited).toBe(false);
+            expect(props.hasAnyNotificationOrActivity).toBe(true);
         });
     });
 });

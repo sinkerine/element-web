@@ -167,10 +167,7 @@ test.describe("Thread own messages", () => {
             .click();
         await expect(thread.getByRole("button", { name: "Your messages in this thread" })).toHaveCount(0);
 
-        await page
-            .getByRole("navigation", { name: "Spaces" })
-            .getByRole("button", { name: "Threads", exact: true })
-            .click();
+        await page.goto("/#/threads");
         await page
             .getByRole("region", { name: "Threads", exact: true })
             .getByRole("button")

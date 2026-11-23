@@ -6,31 +6,22 @@
  * Please see LICENSE files in the repository root for full details.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-    ClientEvent,
     EventTimeline,
     type MatrixClient,
-    MatrixEventEvent,
     type MatrixEvent,
     ReceiptType,
     NotificationCountType,
     type Room,
-    RoomEvent,
     type Thread,
 } from "matrix-js-sdk/src/matrix";
-import { throttle } from "lodash";
+import { type NotificationDecorationData } from "@element-hq/web-shared-components";
 
 import { doesTimelineHaveUnreadMessages } from "../../../../Unread";
 import { NotificationLevel } from "../../../../stores/notifications/NotificationLevel";
 import { getThreadNotificationLevel } from "../../../../utils/notifications";
-import { useSettingValue } from "../../../../hooks/useSettings";
-import { useMatrixClientContext } from "../../../../contexts/MatrixClientContext";
-import { useEventEmitter } from "../../../../hooks/useEventEmitter";
 import { isRoomVisible } from "../../../../stores/room-list-v3/isRoomVisible";
 import { getRoomNotifsState, RoomNotifState } from "../../../../RoomNotifs";
-
-const MIN_UPDATE_INTERVAL_MS = 500;
 
 /** Read the explicit receipt without the SDK's pre-thread-receipt migration heuristic. */
 export function getThreadReadReceiptId(client: MatrixClient, thread: Thread): string | null {
@@ -154,60 +145,6 @@ export type UnreadThreadRooms = {
     /** The other unread threads, shown in the "Other threads" tab. */
     otherThreads: ThreadData[];
 };
-
-/**
- * Return the unread threads split into "my threads" and "other threads", the rooms that
- * contribute at least one displayed thread, and the greatest notification level across them.
- * See {@link computeUnreadThreadRooms} for how threads are categorised.
- * The result is computed when the client syncs, or when forceComputation is true.
- * @param forceComputation
- * @returns {UnreadThreadRooms}
- */
-export function useUnreadThreadRooms(forceComputation: boolean): UnreadThreadRooms {
-    const msc3946ProcessDynamicPredecessor = useSettingValue("feature_dynamic_room_predecessors");
-    const settingTACOnlyNotifs = useSettingValue("Notifications.tac_only_notifications");
-    const mxClient = useMatrixClientContext();
-
-    const [result, setResult] = useState<UnreadThreadRooms>({
-        greatestNotificationLevel: NotificationLevel.None,
-        rooms: [],
-        participatingThreads: [],
-        otherThreads: [],
-    });
-
-    const doUpdate = useCallback(() => {
-        setResult(computeUnreadThreadRooms(mxClient, msc3946ProcessDynamicPredecessor, settingTACOnlyNotifs));
-    }, [mxClient, msc3946ProcessDynamicPredecessor, settingTACOnlyNotifs]);
-
-    const scheduleUpdate = useMemo(
-        () =>
-            throttle(doUpdate, MIN_UPDATE_INTERVAL_MS, {
-                leading: false,
-                trailing: true,
-            }),
-        [doUpdate],
-    );
-    useEffect(() => () => scheduleUpdate.cancel(), [scheduleUpdate]);
-
-    // Listen to sync events to update the result
-    useEventEmitter(mxClient, ClientEvent.Sync, scheduleUpdate);
-    // and also when events get decrypted, since this will often happen after the sync
-    // event and may change notifications.
-    useEventEmitter(mxClient, MatrixEventEvent.Decrypted, scheduleUpdate);
-    // Reading a thread echoes a receipt locally, well before the server sends fresh notification
-    // counts. Recompute on that instead of waiting for the next sync, so a thread the user just
-    // read leaves the list at once, as it does in the room list.
-    useEventEmitter(mxClient, RoomEvent.Receipt, scheduleUpdate);
-
-    // Force the list computation
-    useEffect(() => {
-        if (forceComputation) {
-            doUpdate();
-        }
-    }, [doUpdate, forceComputation]);
-
-    return result;
-}
 
 /**
  * Compute the list of unread threads, split into "my threads" (relevant to the user)
@@ -404,4 +341,33 @@ function sortRoom(roomDataA: RoomData, roomDataB: RoomData): number {
     else if (!timestampA) return 1;
     else if (!timestampB) return -1;
     else return timestampB - timestampA;
+}
+
+/**
+ * Map a thread's unread state onto the notification decoration shared with the room list, so a
+ * mention, a counted notification and bare activity are told apart by shape and not only by colour.
+ *
+ * The levels are mutually exclusive, mirroring {@link RoomNotificationState}'s `isMention` /
+ * `isNotification` / `isActivityNotification` getters.
+ *
+ * @param level - the thread's notification level
+ * @param count - the server-reported notification count, 0 for a local-only unread
+ * @param muted - whether the thread's room is muted
+ */
+export function threadDecorationProps(
+    level: NotificationLevel,
+    count: number,
+    muted: boolean,
+): NotificationDecorationData {
+    return {
+        hasAnyNotificationOrActivity: true,
+        isMention: level === NotificationLevel.Highlight,
+        isNotification: level === NotificationLevel.Notification,
+        isActivityNotification: level === NotificationLevel.Activity,
+        hasUnreadCount: count > 0,
+        count,
+        muted,
+        isUnsentMessage: false,
+        invited: false,
+    };
 }
