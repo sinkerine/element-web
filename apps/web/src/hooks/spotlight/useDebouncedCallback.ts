@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Com
 Please see LICENSE files in the repository root for full details.
 */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 const DEFAULT_DEBOUNCE_TIMEOUT = 100;
 
@@ -15,12 +15,16 @@ export function useDebouncedCallback<T extends any[]>(
     callback: (...params: T) => unknown,
     params: T,
     timeout = DEFAULT_DEBOUNCE_TIMEOUT,
+    resetKey?: string,
 ): void {
+    const callbackRef = useRef(callback);
+    callbackRef.current = callback;
+
     useEffect(() => {
         let handle: ReturnType<typeof globalThis.setTimeout> | null = null;
         const doSearch = (): void => {
             handle = null;
-            callback(...params);
+            callbackRef.current(...params);
         };
         if (enabled !== false) {
             handle = globalThis.setTimeout(doSearch, timeout);
@@ -30,5 +34,5 @@ export function useDebouncedCallback<T extends any[]>(
                 }
             };
         }
-    }, [enabled, callback, params, timeout]);
+    }, [enabled, params, timeout, resetKey]);
 }

@@ -497,7 +497,10 @@ test.describe("Spotlight", () => {
                     // And a row at rest, so the resting colours are pinned as well as measured. This is the
                     // joined room in the space: its text is deterministic, unlike a public-room row whose
                     // alias falls back to the (random) room ID.
-                    const restingRow = results.filter({ hasText: `${room1.name} notes` });
+                    const restingRow = spotlight
+                        .section("Rooms")
+                        .locator(".mx_SpotlightDialog_option")
+                        .filter({ hasText: `${room1.name} notes` });
                     await expect(restingRow).toHaveAttribute("aria-selected", "false");
                     await expect(restingRow).toMatchScreenshot(`spotlight-row-at-rest-${theme}.png`);
 

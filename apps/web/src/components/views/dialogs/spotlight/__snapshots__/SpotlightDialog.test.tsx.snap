@@ -49,10 +49,11 @@ exports[`Spotlight Dialog > metaspaces > should show Home metaspace 1`] = `
       />
     </div>
     <div
-      aria-activedescendant="mx_SpotlightDialog_button_result_Home"
       aria-describedby="mx_SpotlightDialog_keyboardPrompt"
+      aria-label="Search Dialog"
       id="mx_SpotlightDialog_content"
-      role="listbox"
+      role="region"
+      tabindex="0"
     >
       <div
         aria-labelledby="mx_SpotlightDialog_section_spaces"
@@ -61,10 +62,14 @@ exports[`Spotlight Dialog > metaspaces > should show Home metaspace 1`] = `
       >
         <h4
           id="mx_SpotlightDialog_section_spaces"
+          role="presentation"
         >
           Spaces you're in
         </h4>
-        <div>
+        <div
+          aria-labelledby="mx_SpotlightDialog_section_spaces"
+          role="listbox"
+        >
           <li
             aria-selected="true"
             class="mx_AccessibleButton mx_SpotlightDialog_option"
@@ -110,10 +115,14 @@ exports[`Spotlight Dialog > metaspaces > should show Home metaspace 1`] = `
       >
         <h4
           id="mx_SpotlightDialog_section_otherSearches"
+          role="presentation"
         >
           Use "home" to search
         </h4>
-        <div>
+        <div
+          aria-labelledby="mx_SpotlightDialog_section_otherSearches"
+          role="listbox"
+        >
           <li
             aria-selected="false"
             class="mx_AccessibleButton mx_SpotlightDialog_option"

@@ -12,6 +12,7 @@ import { CommandOrControl } from "../e2e/utils";
 export enum Filter {
     People = "people",
     PublicRooms = "public_rooms",
+    Messages = "messages",
 }
 
 export class Spotlight {
@@ -38,6 +39,9 @@ export class Spotlight {
             case Filter.PublicRooms:
                 selector = "#mx_SpotlightDialog_button_explorePublicRooms";
                 break;
+            case Filter.Messages:
+                selector = "#mx_SpotlightDialog_button_searchMessages";
+                break;
             default:
                 selector = ".mx_SpotlightDialog_filter";
                 break;
@@ -59,5 +63,13 @@ export class Spotlight {
 
     public get dialog() {
         return this.root;
+    }
+
+    public section(name: string): Locator {
+        return this.root.getByRole("group", { name });
+    }
+
+    public seeAll(name: string): Locator {
+        return this.section(name).getByRole("button", { name: "See all" });
     }
 }

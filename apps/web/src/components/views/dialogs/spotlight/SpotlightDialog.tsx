@@ -15,7 +15,7 @@ import {
     type MatrixClient,
     type Room,
     RoomMember,
-    RoomType,
+    type RoomType,
 } from "matrix-js-sdk/src/matrix";
 import { KnownMembership } from "matrix-js-sdk/src/types";
 import { normalize } from "matrix-js-sdk/src/utils";
@@ -30,6 +30,7 @@ import React, {
     useState,
 } from "react";
 import { copyPlainTextToClipboard, sanitizeHtml } from "@element-hq/element-web-shared-utils";
+import { humanizeTime } from "@element-hq/web-shared-components";
 import {
     ChatIcon,
     RoomIcon,
@@ -53,11 +54,17 @@ import { Action } from "../../../../dispatcher/actions";
 import defaultDispatcher from "../../../../dispatcher/dispatcher";
 import { type ViewRoomPayload } from "../../../../dispatcher/payloads/ViewRoomPayload";
 import { useDebouncedCallback } from "../../../../hooks/spotlight/useDebouncedCallback";
+import { useMessageSearch } from "../../../../hooks/spotlight/useMessageSearch";
 import { useRecentSearches } from "../../../../hooks/spotlight/useRecentSearches";
-import { useProfileInfo } from "../../../../hooks/useProfileInfo";
-import { usePublicRoomDirectory } from "../../../../hooks/usePublicRoomDirectory";
+import {
+    EMPTY_THREADS_INITIAL_LIMIT,
+    type SpotlightThreadItem,
+    useSpotlightThreads,
+} from "../../../../hooks/spotlight/useSpotlightThreads";
+import { type IProfileInfoOpts, useProfileInfo } from "../../../../hooks/useProfileInfo";
+import { type IPublicRoomsOpts, usePublicRoomDirectory } from "../../../../hooks/usePublicRoomDirectory";
 import { useSpaceResults } from "../../../../hooks/useSpaceResults";
-import { useUserDirectory } from "../../../../hooks/useUserDirectory";
+import { type IUserDirectoryOpts, useUserDirectory } from "../../../../hooks/useUserDirectory";
 import { getKeyBindingsManager } from "../../../../KeyBindingsManager";
 import { _t } from "../../../../languageHandler";
 import { MatrixClientPeg } from "../../../../MatrixClientPeg";
@@ -85,9 +92,11 @@ import Spinner from "../../elements/Spinner";
 import { NotificationBadge } from "../../rooms/NotificationBadge/NotificationBadge";
 import BaseDialog from "../BaseDialog";
 import { Option } from "./Option";
+import { MessageResultDetails } from "./MessageResultDetails";
 import { PublicRoomResultDetails } from "./PublicRoomResultDetails";
 import { RoomResultContextMenus } from "./RoomResultContextMenus";
 import { RoomContextDetails } from "../../rooms/RoomContextDetails";
+import { ThreadResultDetails } from "./ThreadResultDetails";
 import { TooltipOption } from "./TooltipOption";
 import { isLocalRoom } from "../../../../utils/localRoom/isLocalRoom";
 import RoomAvatar from "../../avatars/RoomAvatar";
@@ -95,9 +104,12 @@ import { useFeatureEnabled } from "../../../../hooks/useSettings";
 import { filterBoolean } from "../../../../utils/arrays";
 import { transformSearchTerm } from "../../../../utils/SearchInput";
 import { Filter } from "./Filter";
+import { extractMessageSnippet, getRoomTypes, splitPublicDirectoryResults } from "./spotlightUtils";
 
 const MAX_RECENT_SEARCHES = 10;
 const SECTION_LIMIT = 50; // only show 50 results per section for performance reasons
+const UNFILTERED_SECTION_LIMIT = 4;
+const REMOTE_SEARCH_DEBOUNCE_MS = 250;
 const AVATAR_SIZE = "24px";
 
 interface IProps {
@@ -108,15 +120,6 @@ interface IProps {
 
 function nodeIsForRecentlyViewed(node?: HTMLElement): boolean {
     return node?.id?.startsWith("mx_SpotlightDialog_button_recentlyViewed_") === true;
-}
-
-function getRoomTypes(filter: Filter | null): Set<RoomType | null> {
-    const roomTypes = new Set<RoomType | null>();
-
-    if (filter === Filter.PublicRooms) roomTypes.add(null);
-    if (filter === Filter.PublicSpaces) roomTypes.add(RoomType.Space);
-
-    return roomTypes;
 }
 
 enum Section {
@@ -135,6 +138,8 @@ function filterToLabel(filter: Filter): string {
             return _t("spotlight_dialog|public_rooms_label");
         case Filter.PublicSpaces:
             return _t("spotlight_dialog|public_spaces_label");
+        case Filter.Messages:
+            return _t("spotlight_dialog|messages_label");
     }
 }
 
@@ -146,6 +151,8 @@ function filterToIcon(filter: Filter): JSX.Element {
             return <RoomIcon />;
         case Filter.PublicSpaces:
             return <SpaceIcon />;
+        case Filter.Messages:
+            return <ChatIcon />;
     }
 }
 
@@ -324,11 +331,6 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
     const [query, _setQuery] = useState(initialText);
     const [recentSearches, clearRecentSearches] = useRecentSearches();
     const [filter, setFilterInternal] = useState<Filter | null>(initialFilter);
-    const setFilter = useCallback((filter: Filter | null) => {
-        setFilterInternal(filter);
-        inputRef.current?.focus();
-        scrollContainerRef.current?.scrollTo?.({ top: 0 });
-    }, []);
     const memberComparator = useMemo(() => {
         const activityScores = buildActivityScores(cli);
         const memberScores = buildMemberScores(cli);
@@ -361,9 +363,132 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         search: searchPublicRooms,
         error: publicRoomsError,
     } = usePublicRoomDirectory();
-    const { loading: peopleLoading, users: userDirectorySearchResults, search: searchPeople } = useUserDirectory();
-    const { loading: profileLoading, profile, search: searchProfileInfo } = useProfileInfo();
-    const searchParams: [IDirectoryOpts] = useMemo(
+    const {
+        loading: peopleLoading,
+        users: userDirectorySearchResults,
+        error: peopleError,
+        search: searchPeople,
+    } = useUserDirectory();
+    const { loading: profileLoading, profile, error: profileError, search: searchProfileInfo } = useProfileInfo();
+
+    const publicDirectoryEnabled =
+        filter === Filter.PublicRooms || filter === Filter.PublicSpaces || (filter === null && trimmedQuery.length > 0);
+    const peopleSearchEnabled = filter === Filter.People || (filter === null && trimmedQuery.length > 0);
+    const messageSearchEnabled = (filter === Filter.Messages || filter === null) && trimmedQuery.length > 0;
+    const emptyThreadsEnabled = filter === null && trimmedQuery.length === 0;
+
+    const [threadsExpanded, setThreadsExpanded] = useState(false);
+    const { threads: spotlightThreads } = useSpotlightThreads(emptyThreadsEnabled);
+
+    const {
+        results: messageResults,
+        highlights: messageHighlights,
+        loading: messagesLoading,
+        loadingMore: messagesLoadingMore,
+        pending: messagePending,
+        hasMore: messagesHasMore,
+        error: messageError,
+        loadMore: loadMoreMessages,
+        isEncryptedRoomsOmitted,
+        isSeshatIncomplete,
+        hasSeshatError,
+    } = useMessageSearch(trimmedQuery, messageSearchEnabled);
+
+    const homeserverDomain = cli.getDomain();
+    const effectiveDirectoryServer =
+        config?.roomServer && config.roomServer !== homeserverDomain ? config.roomServer : "";
+    const effectiveDirectoryInstance = config?.instanceId ?? "";
+    const directoryEffectiveKey = `${effectiveDirectoryServer}:${effectiveDirectoryInstance}`;
+    const directorySearchKey = publicDirectoryEnabled
+        ? `${filter ?? "all"}:${trimmedQuery}:${directoryEffectiveKey}`
+        : "";
+    const peopleSearchKey = peopleSearchEnabled ? `${filter ?? "all"}:${trimmedQuery}` : "";
+    const [completedDirectory, setCompletedDirectory] = useState<{ key: string; gen: number } | null>(null);
+    const [completedPeople, setCompletedPeople] = useState<{ key: string; gen: number } | null>(null);
+    const [completedProfile, setCompletedProfile] = useState<{ key: string; gen: number } | null>(null);
+    const directoryReqIdRef = useRef(0);
+    const peopleReqIdRef = useRef(0);
+    const profileReqIdRef = useRef(0);
+
+    const setFilter = useCallback((nextFilter: Filter | null) => {
+        directoryReqIdRef.current += 1;
+        peopleReqIdRef.current += 1;
+        profileReqIdRef.current += 1;
+        setCompletedDirectory(null);
+        setCompletedPeople(null);
+        setCompletedProfile(null);
+        setFilterInternal(nextFilter);
+        inputRef.current?.focus();
+        scrollContainerRef.current?.scrollTo?.({ top: 0 });
+    }, []);
+
+    useEffect(() => {
+        const dirRef = directoryReqIdRef;
+        const pplRef = peopleReqIdRef;
+        const profRef = profileReqIdRef;
+        return () => {
+            dirRef.current += 1;
+            pplRef.current += 1;
+            profRef.current += 1;
+        };
+    }, []);
+
+    useEffect(() => {
+        directoryReqIdRef.current += 1;
+        setCompletedDirectory(null);
+    }, [directorySearchKey]);
+
+    useEffect(() => {
+        peopleReqIdRef.current += 1;
+        profileReqIdRef.current += 1;
+        setCompletedPeople(null);
+        setCompletedProfile(null);
+    }, [peopleSearchKey]);
+
+    const runPublicRoomsSearch = useCallback(
+        async (opts: IPublicRoomsOpts) => {
+            const reqId = ++directoryReqIdRef.current;
+            const key = `${filter ?? "all"}:${opts.query ?? ""}:${directoryEffectiveKey}`;
+            try {
+                return await searchPublicRooms(opts);
+            } finally {
+                if (directoryReqIdRef.current === reqId) {
+                    setCompletedDirectory({ key, gen: reqId });
+                }
+            }
+        },
+        [filter, directoryEffectiveKey, searchPublicRooms],
+    );
+    const runPeopleSearch = useCallback(
+        async (opts: IUserDirectoryOpts) => {
+            const reqId = ++peopleReqIdRef.current;
+            const key = `${filter ?? "all"}:${opts.query ?? ""}`;
+            try {
+                return await searchPeople(opts);
+            } finally {
+                if (peopleReqIdRef.current === reqId) {
+                    setCompletedPeople({ key, gen: reqId });
+                }
+            }
+        },
+        [filter, searchPeople],
+    );
+    const runProfileSearch = useCallback(
+        async (opts: IProfileInfoOpts) => {
+            const reqId = ++profileReqIdRef.current;
+            const key = `${filter ?? "all"}:${opts.query ?? ""}`;
+            try {
+                return await searchProfileInfo(opts);
+            } finally {
+                if (profileReqIdRef.current === reqId) {
+                    setCompletedProfile({ key, gen: reqId });
+                }
+            }
+        },
+        [filter, searchProfileInfo],
+    );
+
+    const searchParams: [IDirectoryOpts & { roomTypes: Set<RoomType | null> }] = useMemo(
         () => [
             {
                 query: trimmedQuery,
@@ -374,15 +499,55 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         [trimmedQuery, filter],
     );
     useDebouncedCallback(
-        filter === Filter.PublicRooms || filter === Filter.PublicSpaces,
-        searchPublicRooms,
+        publicDirectoryEnabled,
+        runPublicRoomsSearch,
         searchParams,
+        filter === null ? REMOTE_SEARCH_DEBOUNCE_MS : undefined,
+        directoryEffectiveKey,
     );
-    useDebouncedCallback(filter === Filter.People, searchPeople, searchParams);
-    useDebouncedCallback(filter === Filter.People, searchProfileInfo, searchParams);
+    useDebouncedCallback(
+        peopleSearchEnabled,
+        runPeopleSearch,
+        searchParams,
+        filter === null ? REMOTE_SEARCH_DEBOUNCE_MS : undefined,
+    );
+    useDebouncedCallback(
+        peopleSearchEnabled,
+        runProfileSearch,
+        searchParams,
+        filter === null ? REMOTE_SEARCH_DEBOUNCE_MS : undefined,
+    );
+
+    const isDirectorySettledForCurrentKey = publicDirectoryEnabled && completedDirectory?.key === directorySearchKey;
+    const isPeopleSettledForCurrentKey = peopleSearchEnabled && completedPeople?.key === peopleSearchKey;
+    const isProfileSettledForCurrentKey = peopleSearchEnabled && completedProfile?.key === peopleSearchKey;
+
+    const currentPublicRooms = useMemo(
+        () => (isDirectorySettledForCurrentKey ? publicRooms : []),
+        [isDirectorySettledForCurrentKey, publicRooms],
+    );
+    const currentPublicRoomsError = isDirectorySettledForCurrentKey ? publicRoomsError : undefined;
+    const currentUserDirectoryResults = useMemo(
+        () => (isPeopleSettledForCurrentKey ? userDirectorySearchResults : []),
+        [isPeopleSettledForCurrentKey, userDirectorySearchResults],
+    );
+    const currentPeopleError = isPeopleSettledForCurrentKey ? peopleError : undefined;
+    const currentProfile = isProfileSettledForCurrentKey ? profile : null;
+    const currentProfileError = isProfileSettledForCurrentKey ? profileError : undefined;
+    const peopleSearchError = currentPeopleError || currentProfileError;
+
+    const publicDirectoryPending = publicDirectoryEnabled && (publicRoomsLoading || !isDirectorySettledForCurrentKey);
+    const peoplePending = peopleSearchEnabled && (peopleLoading || !isPeopleSettledForCurrentKey);
+    const profilePending = peopleSearchEnabled && (profileLoading || !isProfileSettledForCurrentKey);
+    const anyRemotePending = publicDirectoryPending || peoplePending || profilePending || messagePending;
+
+    const visibleRooms = useMemo(
+        () => findVisibleRooms(cli, msc3946ProcessDynamicPredecessor),
+        [cli, msc3946ProcessDynamicPredecessor],
+    );
+    const joinedRoomIds = useMemo(() => new Set(visibleRooms.map((room) => room.roomId)), [visibleRooms]);
 
     const possibleResults = useMemo<Result[]>(() => {
-        const visibleRooms = findVisibleRooms(cli, msc3946ProcessDynamicPredecessor);
         const roomResults = visibleRooms.map(toRoomResult);
         const userResults: IMemberResult[] = [];
 
@@ -413,9 +578,9 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
             }
         }
         addUserResults(findVisibleRoomMembers(visibleRooms, cli), false);
-        addUserResults(userDirectorySearchResults, true);
-        if (profile) {
-            addUserResults([new DirectoryMember(profile)], true);
+        addUserResults(currentUserDirectoryResults, true);
+        if (currentProfile) {
+            addUserResults([new DirectoryMember(currentProfile)], true);
         }
 
         return [
@@ -430,9 +595,9 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
             })),
             ...roomResults,
             ...userResults,
-            ...publicRooms.map(toPublicRoomResult),
+            ...currentPublicRooms.map(toPublicRoomResult),
         ].filter((result) => filter === null || result.filter.includes(filter));
-    }, [cli, userDirectorySearchResults, profile, publicRooms, filter, msc3946ProcessDynamicPredecessor]);
+    }, [cli, visibleRooms, currentUserDirectoryResults, currentProfile, currentPublicRooms, filter]);
 
     const results = useMemo<Record<Section, Result[]>>(() => {
         const results: Record<Section, Result[]> = {
@@ -453,7 +618,7 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     // If the room is a DM with a user that is part of the user directory search results,
                     // we can assume the user is a relevant result, so include the DM with them too.
                     const userId = DMRoomMap.shared().getUserIdForRoomId(entry.room.roomId);
-                    if (!userDirectorySearchResults.some((user) => user.userId === userId)) {
+                    if (!currentUserDirectoryResults.some((user) => user.userId === userId)) {
                         if (
                             !entry.room.normalizedName?.includes(normalizedQuery) &&
                             !entry.room.getCanonicalAlias()?.toLowerCase().includes(lcQuery) &&
@@ -511,36 +676,112 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         }
 
         return results;
-    }, [cli, trimmedQuery, filter, possibleResults, userDirectorySearchResults, memberComparator]);
+    }, [cli, trimmedQuery, filter, possibleResults, currentUserDirectoryResults, memberComparator]);
 
-    const numResults = sum(Object.values(results).map((it) => it.length));
+    const { publicRooms: unfilteredPublicRooms, publicSpaces: unfilteredPublicSpaces } = useMemo(() => {
+        if (filter !== null || !trimmedQuery) {
+            return { publicRooms: [] as IPublicRoomsChunkRoom[], publicSpaces: [] as IPublicRoomsChunkRoom[] };
+        }
+        return splitPublicDirectoryResults(currentPublicRooms, joinedRoomIds, true);
+    }, [filter, trimmedQuery, currentPublicRooms, joinedRoomIds]);
+
+    const numResults =
+        sum(Object.values(results).map((it) => it.length)) +
+        (filter === null ? unfilteredPublicRooms.length + unfilteredPublicSpaces.length : 0) +
+        messageResults.length;
     useWebSearchMetrics(numResults, query.length, true);
 
     const activeSpace = SDKContextClass.instance.spaceStore.activeSpaceRoom;
     const [spaceResults, spaceResultsLoading] = useSpaceResults(activeSpace ?? undefined, query);
 
+    const userMovedFocusRef = useRef(false);
+    const prevQueryFilterRef = useRef({ trimmedQuery, filter });
+    const rovingContextRef = useRef(rovingContext);
+    rovingContextRef.current = rovingContext;
+
+    const renderedResultKey = useMemo(() => {
+        const sectionKeys = Object.entries(results)
+            .map(
+                ([section, entries]) =>
+                    `${section}:${entries
+                        .map((entry) =>
+                            isRoomResult(entry)
+                                ? entry.room.roomId
+                                : isMemberResult(entry)
+                                  ? entry.member.userId
+                                  : isPublicRoomResult(entry)
+                                    ? entry.publicRoom.room_id
+                                    : entry.name,
+                        )
+                        .join(",")}`,
+            )
+            .join("|");
+        const pubRoomsKey = unfilteredPublicRooms.map((r) => r.room_id).join(",");
+        const pubSpacesKey = unfilteredPublicSpaces.map((r) => r.room_id).join(",");
+        const msgKey = messageResults.map((r) => r.context.getEvent().getId() ?? "").join(",");
+        const spaceKey = spaceResults.map((r) => r.room_id).join(",");
+        const threadKey = spotlightThreads.map((t) => t.thread.id).join(",");
+        const recentKey = recentSearches.map((r) => r.roomId).join(",");
+        return `${filter ?? "all"}::${trimmedQuery}::${anyRemotePending ? "1" : "0"}::${sectionKeys}::${pubRoomsKey}::${pubSpacesKey}::${msgKey}::${spaceKey}::${threadKey}::${recentKey}`;
+    }, [
+        filter,
+        trimmedQuery,
+        anyRemotePending,
+        results,
+        unfilteredPublicRooms,
+        unfilteredPublicSpaces,
+        messageResults,
+        spaceResults,
+        spotlightThreads,
+        recentSearches,
+    ]);
+
     const setQuery = (e: ChangeEvent<HTMLInputElement>): void => {
         const newQuery = transformSearchTerm(e.currentTarget.value);
+        if (newQuery.trim() !== trimmedQuery) {
+            directoryReqIdRef.current += 1;
+            peopleReqIdRef.current += 1;
+            profileReqIdRef.current += 1;
+            setCompletedDirectory(null);
+            setCompletedPeople(null);
+            setCompletedProfile(null);
+        }
         _setQuery(newQuery);
     };
+
     useEffect(() => {
+        const queryOrFilterChanged =
+            prevQueryFilterRef.current.trimmedQuery !== trimmedQuery || prevQueryFilterRef.current.filter !== filter;
+        prevQueryFilterRef.current = { trimmedQuery, filter };
+
+        if (queryOrFilterChanged) {
+            userMovedFocusRef.current = false;
+        }
+
+        // Preserve an explicitly arrow-selected row across async arrivals; otherwise reconcile
+        // default selection to the first DOM-ordered roving node after rendered results change.
+        if (userMovedFocusRef.current) {
+            return;
+        }
+
         const timeout = setTimeout(() => {
-            const node = rovingContext.state.nodes[0];
-            if (node) {
-                rovingContext.dispatch({
+            if (userMovedFocusRef.current) {
+                return;
+            }
+            const ctx = rovingContextRef.current;
+            const firstNode = ctx.state.nodes[0];
+            if (firstNode && ctx.state.activeNode !== firstNode) {
+                ctx.dispatch({
                     type: RovingStateActionType.SetFocus,
-                    payload: { node },
+                    payload: { node: firstNode },
                 });
-                node?.scrollIntoView?.({
+                firstNode.scrollIntoView?.({
                     block: "nearest",
                 });
             }
         });
         return () => clearTimeout(timeout);
-        // we intentionally ignore changes to the rovingContext for the purpose of this hook
-        // we only want to reset the focus whenever the results or filters change
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [results, filter]);
+    }, [trimmedQuery, filter, renderedResultKey]);
 
     const viewRoom = (
         room: {
@@ -594,12 +835,12 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                 role="group"
                 aria-labelledby="mx_SpotlightDialog_section_otherSearches"
             >
-                <h4 id="mx_SpotlightDialog_section_otherSearches">
+                <h4 id="mx_SpotlightDialog_section_otherSearches" role="presentation">
                     {trimmedQuery
                         ? _t("spotlight_dialog|heading_with_query", { query })
                         : _t("spotlight_dialog|heading_without_query")}
                 </h4>
-                <div>
+                <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_otherSearches">
                     {filter !== Filter.PublicSpaces && supportsSpaceFiltering && (
                         <Option
                             id="mx_SpotlightDialog_button_explorePublicSpaces"
@@ -624,16 +865,10 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                             {filterToLabel(Filter.People)}
                         </Option>
                     )}
-                    {filter === null && (
+                    {filter !== Filter.Messages && (
                         <Option
                             id="mx_SpotlightDialog_button_searchMessages"
-                            onClick={() => {
-                                defaultDispatcher.dispatch({
-                                    action: Action.FocusMessageSearch,
-                                    initialText: trimmedQuery,
-                                });
-                                onFinished();
-                            }}
+                            onClick={() => setFilter(Filter.Messages)}
                         >
                             <ChatIcon />
                             {_t("spotlight_dialog|messages_label")}
@@ -810,22 +1045,183 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_people"
                 >
-                    <h4 id="mx_SpotlightDialog_section_people">{_t("invite|recents_section")}</h4>
-                    <div>{results[Section.People].slice(0, SECTION_LIMIT).map(resultMapper)}</div>
+                    <h4 id="mx_SpotlightDialog_section_people" role="presentation">
+                        {_t("invite|recents_section")}
+                    </h4>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_people">
+                        {results[Section.People].slice(0, SECTION_LIMIT).map(resultMapper)}
+                    </div>
                 </div>
             );
         }
 
         let suggestionsSection: JSX.Element | undefined;
-        if (results[Section.Suggestions].length && filter === Filter.People) {
+        if (
+            (results[Section.Suggestions].length || Boolean(peopleSearchError)) &&
+            (filter === Filter.People || (filter === null && trimmedQuery))
+        ) {
+            const limit = filter === null ? UNFILTERED_SECTION_LIMIT : SECTION_LIMIT;
             suggestionsSection = (
                 <div
                     className="mx_SpotlightDialog_section mx_SpotlightDialog_results"
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_suggestions"
                 >
-                    <h4 id="mx_SpotlightDialog_section_suggestions">{_t("common|suggestions")}</h4>
-                    <div>{results[Section.Suggestions].slice(0, SECTION_LIMIT).map(resultMapper)}</div>
+                    <div className="mx_SpotlightDialog_sectionHeader">
+                        <h4 id="mx_SpotlightDialog_section_suggestions" role="presentation">
+                            {filter === null ? _t("common|people") : _t("common|suggestions")}
+                        </h4>
+                        {filter === null && results[Section.Suggestions].length > 0 && (
+                            <AccessibleButton
+                                kind="link"
+                                className="mx_SpotlightDialog_seeAll"
+                                onClick={() => setFilter(Filter.People)}
+                            >
+                                {_t("spotlight_dialog|see_all")}
+                            </AccessibleButton>
+                        )}
+                    </div>
+                    {results[Section.Suggestions].length > 0 && (
+                        <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_suggestions">
+                            {results[Section.Suggestions].slice(0, limit).map(resultMapper)}
+                        </div>
+                    )}
+                    {peopleSearchError && (
+                        <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
+                            {_t("spotlight_dialog|failed_querying_people")}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        let messagesSection: JSX.Element | undefined;
+        const showMessagesSection =
+            filter === Filter.Messages ||
+            (filter === null && trimmedQuery.length > 0 && (messageResults.length > 0 || Boolean(messageError)));
+        if (showMessagesSection) {
+            const limit = filter === null ? UNFILTERED_SECTION_LIMIT : SECTION_LIMIT;
+            const visibleMessages = messageResults.slice(0, limit);
+            messagesSection = (
+                <div
+                    className="mx_SpotlightDialog_section mx_SpotlightDialog_results mx_SpotlightDialog_messages"
+                    role="group"
+                    aria-labelledby="mx_SpotlightDialog_section_messages"
+                >
+                    <div className="mx_SpotlightDialog_sectionHeader">
+                        <h4 id="mx_SpotlightDialog_section_messages" role="presentation">
+                            {_t("spotlight_dialog|messages_label")}
+                        </h4>
+                        {filter === null && (
+                            <AccessibleButton
+                                kind="link"
+                                className="mx_SpotlightDialog_seeAll"
+                                onClick={() => setFilter(Filter.Messages)}
+                            >
+                                {_t("spotlight_dialog|see_all")}
+                            </AccessibleButton>
+                        )}
+                    </div>
+                    <div>
+                        {(visibleMessages.length > 0 || (filter === Filter.Messages && messagesHasMore)) && (
+                            <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_messages">
+                                {visibleMessages.map((res) => {
+                                    const event = res.context.getEvent();
+                                    const eventId = event.getId();
+                                    const roomId = event.getRoomId();
+                                    if (!eventId || !roomId) return null;
+                                    const room = cli.getRoom(roomId);
+                                    const roomName = room?.name ?? roomId;
+                                    const senderName = event.sender?.rawDisplayName ?? event.getSender() ?? "";
+                                    const timeLabel = humanizeTime(event.getTs());
+                                    const snippet = extractMessageSnippet(event);
+                                    return (
+                                        <Option
+                                            id={`mx_SpotlightDialog_button_message_${eventId}`}
+                                            className="mx_SpotlightDialog_result_multiline"
+                                            key={`${roomId}-${eventId}`}
+                                            onClick={(ev) => {
+                                                defaultDispatcher.dispatch<ViewRoomPayload>({
+                                                    action: Action.ViewRoom,
+                                                    metricsTrigger: "WebUnifiedSearch",
+                                                    metricsViaKeyboard: ev?.type !== "click",
+                                                    room_id: roomId,
+                                                    event_id: eventId,
+                                                    highlighted: true,
+                                                    scroll_into_view: true,
+                                                });
+                                                onFinished();
+                                            }}
+                                            aria-labelledby={`mx_SpotlightDialog_button_message_${eventId}_label`}
+                                            aria-describedby={`mx_SpotlightDialog_button_message_${eventId}_details`}
+                                        >
+                                            {room ? (
+                                                <DecoratedRoomAvatar
+                                                    room={room}
+                                                    size={AVATAR_SIZE}
+                                                    tooltipProps={{ tabIndex: -1 }}
+                                                />
+                                            ) : (
+                                                <RoomAvatar
+                                                    className="mx_SearchResultAvatar"
+                                                    oobData={{ roomId, name: roomName }}
+                                                    size={AVATAR_SIZE}
+                                                />
+                                            )}
+                                            <MessageResultDetails
+                                                roomName={roomName}
+                                                senderName={senderName}
+                                                timeLabel={timeLabel}
+                                                snippet={snippet}
+                                                highlights={messageHighlights}
+                                                labelId={`mx_SpotlightDialog_button_message_${eventId}_label`}
+                                                detailsId={`mx_SpotlightDialog_button_message_${eventId}_details`}
+                                            />
+                                        </Option>
+                                    );
+                                })}
+                                {filter === Filter.Messages && messagesHasMore && !messagePending && (
+                                    <Option
+                                        id="mx_SpotlightDialog_button_loadMoreMessages"
+                                        onClick={() => {
+                                            if (!messagePending && !messagesLoadingMore) {
+                                                void loadMoreMessages();
+                                            }
+                                        }}
+                                    >
+                                        {messagesLoadingMore ? <Spinner size={16} /> : _t("spotlight_dialog|load_more")}
+                                    </Option>
+                                )}
+                            </div>
+                        )}
+                        {messageError ? (
+                            <div className="mx_SpotlightDialog_otherSearches_messageSearchText" role="alert">
+                                {_t("spotlight_dialog|failed_querying_messages")}
+                            </div>
+                        ) : (
+                            visibleMessages.length === 0 &&
+                            !messagesHasMore &&
+                            filter === Filter.Messages &&
+                            !messagePending &&
+                            trimmedQuery.length > 0 && (
+                                <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
+                                    {_t("spotlight_dialog|no_messages_found")}
+                                </div>
+                            )
+                        )}
+                        {isEncryptedRoomsOmitted && (
+                            <div className="mx_SpotlightDialog_notice">
+                                {_t("spotlight_dialog|encrypted_rooms_not_searched_web")}
+                            </div>
+                        )}
+                        {(isSeshatIncomplete || hasSeshatError) && (
+                            <div className="mx_SpotlightDialog_notice">
+                                {hasSeshatError
+                                    ? _t("spotlight_dialog|failed_querying_messages")
+                                    : _t("spotlight_dialog|searching")}
+                            </div>
+                        )}
+                    </div>
                 </div>
             );
         }
@@ -838,8 +1234,12 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_rooms"
                 >
-                    <h4 id="mx_SpotlightDialog_section_rooms">{_t("common|rooms")}</h4>
-                    <div>{results[Section.Rooms].slice(0, SECTION_LIMIT).map(resultMapper)}</div>
+                    <h4 id="mx_SpotlightDialog_section_rooms" role="presentation">
+                        {_t("common|rooms")}
+                    </h4>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_rooms">
+                        {results[Section.Rooms].slice(0, SECTION_LIMIT).map(resultMapper)}
+                    </div>
                 </div>
             );
         }
@@ -852,17 +1252,22 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_spaces"
                 >
-                    <h4 id="mx_SpotlightDialog_section_spaces">{_t("spotlight_dialog|spaces_title")}</h4>
-                    <div>{results[Section.Spaces].slice(0, SECTION_LIMIT).map(resultMapper)}</div>
+                    <h4 id="mx_SpotlightDialog_section_spaces" role="presentation">
+                        {_t("spotlight_dialog|spaces_title")}
+                    </h4>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_spaces">
+                        {results[Section.Spaces].slice(0, SECTION_LIMIT).map(resultMapper)}
+                    </div>
                 </div>
             );
         }
 
         let publicRoomsSection: JSX.Element | undefined;
+        let publicSpacesSection: JSX.Element | undefined;
         if (filter === Filter.PublicRooms || filter === Filter.PublicSpaces) {
-            let content: JSX.Element | JSX.Element[];
-            if (publicRoomsError) {
-                content = (
+            let sectionContent: JSX.Element | JSX.Element[];
+            if (currentPublicRoomsError) {
+                sectionContent = (
                     <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
                         {filter === Filter.PublicRooms
                             ? _t("spotlight_dialog|failed_querying_public_rooms")
@@ -870,7 +1275,7 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     </div>
                 );
             } else {
-                content = results[Section.PublicRoomsAndSpaces].slice(0, SECTION_LIMIT).map(resultMapper);
+                sectionContent = results[Section.PublicRoomsAndSpaces].slice(0, SECTION_LIMIT).map(resultMapper);
             }
 
             publicRoomsSection = (
@@ -880,14 +1285,97 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     aria-labelledby="mx_SpotlightDialog_section_publicRooms"
                 >
                     <div className="mx_SpotlightDialog_sectionHeader">
-                        <h4 id="mx_SpotlightDialog_section_publicRooms">{_t("common|suggestions")}</h4>
+                        <h4 id="mx_SpotlightDialog_section_publicRooms" role="presentation">
+                            {_t("common|suggestions")}
+                        </h4>
                         <div className="mx_SpotlightDialog_options">
                             <NetworkDropdown protocols={protocols} config={config ?? null} setConfig={setConfig} />
                         </div>
                     </div>
-                    <div>{content}</div>
+                    {currentPublicRoomsError ? (
+                        <div>{sectionContent}</div>
+                    ) : (
+                        <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_publicRooms">
+                            {sectionContent}
+                        </div>
+                    )}
                 </div>
             );
+        } else if (filter === null && trimmedQuery) {
+            if (currentPublicRoomsError) {
+                publicRoomsSection = (
+                    <div
+                        className="mx_SpotlightDialog_section mx_SpotlightDialog_results"
+                        role="group"
+                        aria-labelledby="mx_SpotlightDialog_section_publicRooms"
+                    >
+                        <div className="mx_SpotlightDialog_sectionHeader">
+                            <h4 id="mx_SpotlightDialog_section_publicRooms" role="presentation">
+                                {_t("spotlight_dialog|public_rooms_label")}
+                            </h4>
+                        </div>
+                        <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
+                            {_t("spotlight_dialog|failed_querying_public_rooms")}
+                        </div>
+                    </div>
+                );
+            } else {
+                if (unfilteredPublicRooms.length > 0) {
+                    publicRoomsSection = (
+                        <div
+                            className="mx_SpotlightDialog_section mx_SpotlightDialog_results"
+                            role="group"
+                            aria-labelledby="mx_SpotlightDialog_section_publicRooms"
+                        >
+                            <div className="mx_SpotlightDialog_sectionHeader">
+                                <h4 id="mx_SpotlightDialog_section_publicRooms" role="presentation">
+                                    {_t("spotlight_dialog|public_rooms_label")}
+                                </h4>
+                                <AccessibleButton
+                                    kind="link"
+                                    className="mx_SpotlightDialog_seeAll"
+                                    onClick={() => setFilter(Filter.PublicRooms)}
+                                >
+                                    {_t("spotlight_dialog|see_all")}
+                                </AccessibleButton>
+                            </div>
+                            <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_publicRooms">
+                                {unfilteredPublicRooms
+                                    .slice(0, UNFILTERED_SECTION_LIMIT)
+                                    .map((room) => resultMapper(toPublicRoomResult(room)))}
+                            </div>
+                        </div>
+                    );
+                }
+
+                if (unfilteredPublicSpaces.length > 0 && supportsSpaceFiltering) {
+                    publicSpacesSection = (
+                        <div
+                            className="mx_SpotlightDialog_section mx_SpotlightDialog_results"
+                            role="group"
+                            aria-labelledby="mx_SpotlightDialog_section_publicSpaces"
+                        >
+                            <div className="mx_SpotlightDialog_sectionHeader">
+                                <h4 id="mx_SpotlightDialog_section_publicSpaces" role="presentation">
+                                    {_t("spotlight_dialog|public_spaces_label")}
+                                </h4>
+                                <AccessibleButton
+                                    kind="link"
+                                    className="mx_SpotlightDialog_seeAll"
+                                    onClick={() => setFilter(Filter.PublicSpaces)}
+                                >
+                                    {_t("spotlight_dialog|see_all")}
+                                </AccessibleButton>
+                            </div>
+                            <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_publicSpaces">
+                                {unfilteredPublicSpaces
+                                    .slice(0, UNFILTERED_SECTION_LIMIT)
+                                    .map((space) => resultMapper(toPublicRoomResult(space)))}
+                            </div>
+                        </div>
+                    );
+                }
+            }
         }
 
         let spaceRoomsSection: JSX.Element | undefined;
@@ -898,10 +1386,10 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_spaceRooms"
                 >
-                    <h4 id="mx_SpotlightDialog_section_spaceRooms">
+                    <h4 id="mx_SpotlightDialog_section_spaceRooms" role="presentation">
                         {_t("spotlight_dialog|other_rooms_in_space", { spaceName: activeSpace.name })}
                     </h4>
-                    <div>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_spaceRooms">
                         {spaceResults.slice(0, SECTION_LIMIT).map((room: HierarchyRoom): JSX.Element => (
                             <Option
                                 id={`mx_SpotlightDialog_button_result_${room.room_id}`}
@@ -942,7 +1430,10 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         ) {
             joinRoomSection = (
                 <div className="mx_SpotlightDialog_section mx_SpotlightDialog_otherSearches" role="group">
-                    <div>
+                    <div
+                        role="listbox"
+                        aria-label={_t("spotlight_dialog|join_button_text", { roomAddress: trimmedQuery })}
+                    >
                         <Option
                             id="mx_SpotlightDialog_button_joinRoomAlias"
                             onClick={(ev) => {
@@ -970,52 +1461,56 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         if (filter === Filter.People) {
             hiddenResultsSection = (
                 <div className="mx_SpotlightDialog_section mx_SpotlightDialog_hiddenResults" role="group">
-                    <h4>{_t("spotlight_dialog|result_may_be_hidden_privacy_warning")}</h4>
+                    <h4 role="presentation">{_t("spotlight_dialog|result_may_be_hidden_privacy_warning")}</h4>
                     <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
                         {_t("spotlight_dialog|cant_find_person_helpful_hint")}
                     </div>
-                    <TooltipOption
-                        id="mx_SpotlightDialog_button_inviteLink"
-                        className="mx_SpotlightDialog_inviteLink"
-                        onClick={() => {
-                            setInviteLinkCopied(true);
-                            void copyPlainTextToClipboard(ownInviteLink);
-                        }}
-                        onTooltipOpenChange={(open) => {
-                            if (!open) setInviteLinkCopied(false);
-                        }}
-                        title={inviteLinkCopied ? _t("common|copied") : _t("action|copy")}
-                    >
-                        <span className="mx_AccessibleButton mx_AccessibleButton_hasKind mx_AccessibleButton_kind_primary_outline">
-                            <LinkIcon />
-                            {_t("spotlight_dialog|copy_link_text")}
-                        </span>
-                    </TooltipOption>
+                    <div role="listbox" aria-label={_t("spotlight_dialog|copy_link_text")}>
+                        <TooltipOption
+                            id="mx_SpotlightDialog_button_inviteLink"
+                            className="mx_SpotlightDialog_inviteLink"
+                            onClick={() => {
+                                setInviteLinkCopied(true);
+                                void copyPlainTextToClipboard(ownInviteLink);
+                            }}
+                            onTooltipOpenChange={(open) => {
+                                if (!open) setInviteLinkCopied(false);
+                            }}
+                            title={inviteLinkCopied ? _t("common|copied") : _t("action|copy")}
+                        >
+                            <span className="mx_AccessibleButton mx_AccessibleButton_hasKind mx_AccessibleButton_kind_primary_outline">
+                                <LinkIcon />
+                                {_t("spotlight_dialog|copy_link_text")}
+                            </span>
+                        </TooltipOption>
+                    </div>
                 </div>
             );
         } else if (trimmedQuery && (filter === Filter.PublicRooms || filter === Filter.PublicSpaces)) {
             hiddenResultsSection = (
                 <div className="mx_SpotlightDialog_section mx_SpotlightDialog_hiddenResults" role="group">
-                    <h4>{_t("spotlight_dialog|result_may_be_hidden_warning")}</h4>
+                    <h4 role="presentation">{_t("spotlight_dialog|result_may_be_hidden_warning")}</h4>
                     <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
                         {_t("spotlight_dialog|cant_find_room_helpful_hint")}
                     </div>
-                    <Option
-                        id="mx_SpotlightDialog_button_createNewRoom"
-                        className="mx_SpotlightDialog_createRoom"
-                        onClick={() =>
-                            defaultDispatcher.dispatch({
-                                action: Action.CreateRoom,
-                                public: true,
-                                defaultName: capitalize(trimmedQuery),
-                            })
-                        }
-                    >
-                        <span className="mx_AccessibleButton mx_AccessibleButton_hasKind mx_AccessibleButton_kind_primary_outline">
-                            <RoomIcon />
-                            {_t("spotlight_dialog|create_new_room_button")}
-                        </span>
-                    </Option>
+                    <div role="listbox" aria-label={_t("spotlight_dialog|create_new_room_button")}>
+                        <Option
+                            id="mx_SpotlightDialog_button_createNewRoom"
+                            className="mx_SpotlightDialog_createRoom"
+                            onClick={() =>
+                                defaultDispatcher.dispatch({
+                                    action: Action.CreateRoom,
+                                    public: true,
+                                    defaultName: capitalize(trimmedQuery),
+                                })
+                            }
+                        >
+                            <span className="mx_AccessibleButton mx_AccessibleButton_hasKind mx_AccessibleButton_kind_primary_outline">
+                                <RoomIcon />
+                                {_t("spotlight_dialog|create_new_room_button")}
+                            </span>
+                        </Option>
+                    </div>
                 </div>
             );
         }
@@ -1028,14 +1523,18 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_groupChat"
                 >
-                    <h4 id="mx_SpotlightDialog_section_groupChat">{_t("spotlight_dialog|group_chat_section_title")}</h4>
-                    <Option
-                        id="mx_SpotlightDialog_button_startGroupChat"
-                        onClick={() => showStartChatInviteDialog(trimmedQuery)}
-                    >
-                        <GroupIcon />
-                        {_t("spotlight_dialog|start_group_chat_button")}
-                    </Option>
+                    <h4 id="mx_SpotlightDialog_section_groupChat" role="presentation">
+                        {_t("spotlight_dialog|group_chat_section_title")}
+                    </h4>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_groupChat">
+                        <Option
+                            id="mx_SpotlightDialog_button_startGroupChat"
+                            onClick={() => showStartChatInviteDialog(trimmedQuery)}
+                        >
+                            <GroupIcon />
+                            {_t("spotlight_dialog|start_group_chat_button")}
+                        </Option>
+                    </div>
                 </div>
             );
         }
@@ -1047,38 +1546,184 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         let noResultsSection: JSX.Element | undefined;
         const hasResults =
             !!results[Section.People].length ||
-            (filter === Filter.People && !!results[Section.Suggestions].length) ||
+            ((filter === Filter.People || (filter === null && !!trimmedQuery)) &&
+                !!results[Section.Suggestions].length) ||
             !!results[Section.Rooms].length ||
             !!results[Section.Spaces].length ||
-            !!results[Section.PublicRoomsAndSpaces].length ||
-            !!spaceResults.length ||
+            (filter !== null && !!results[Section.PublicRoomsAndSpaces].length) ||
+            (filter === null && (!!unfilteredPublicRooms.length || !!unfilteredPublicSpaces.length)) ||
+            ((filter === Filter.Messages || (filter === null && !!trimmedQuery)) && !!messageResults.length) ||
+            (filter === null && !!spaceResults.length) ||
             !!joinRoomSection;
         if (trimmedQuery && !hasResults) {
-            noResultsSection = (
-                <div className="mx_SpotlightDialog_section mx_SpotlightDialog_results" role="group">
-                    <Option id="mx_SpotlightDialog_button_noResults" onClick={null}>
-                        {_t("spotlight_dialog|no_results")}
-                    </Option>
+            if (anyRemotePending) {
+                noResultsSection = (
+                    <div className="mx_SpotlightDialog_section mx_SpotlightDialog_results" role="status">
+                        <div className="mx_SpotlightDialog_otherSearches_messageSearchText">
+                            {_t("spotlight_dialog|searching")}
+                        </div>
+                    </div>
+                );
+            } else if (filter !== Filter.Messages && !currentPublicRoomsError && !messageError && !peopleSearchError) {
+                noResultsSection = (
+                    <div className="mx_SpotlightDialog_section mx_SpotlightDialog_results" role="group">
+                        <div role="listbox" aria-label={_t("spotlight_dialog|no_results")}>
+                            <Option id="mx_SpotlightDialog_button_noResults" onClick={null}>
+                                {_t("spotlight_dialog|no_results")}
+                            </Option>
+                        </div>
+                        {filter === null && isEncryptedRoomsOmitted && (
+                            <div className="mx_SpotlightDialog_notice">
+                                {_t("spotlight_dialog|encrypted_rooms_not_searched_web")}
+                            </div>
+                        )}
+                    </div>
+                );
+            }
+        }
+
+        content =
+            filter === null ? (
+                <>
+                    {noResultsSection}
+                    {peopleSection}
+                    {roomsSection}
+                    {spacesSection}
+                    {spaceRoomsSection}
+                    {messagesSection}
+                    {suggestionsSection}
+                    {publicRoomsSection}
+                    {publicSpacesSection}
+                    {joinRoomSection}
+                    {otherSearchesSection}
+                </>
+            ) : (
+                <>
+                    {noResultsSection}
+                    {peopleSection}
+                    {suggestionsSection}
+                    {roomsSection}
+                    {spacesSection}
+                    {messagesSection}
+                    {publicRoomsSection}
+                    {joinRoomSection}
+                    {hiddenResultsSection}
+                    {otherSearchesSection}
+                    {groupChatSection}
+                </>
+            );
+    } else {
+        const openThread = (item: SpotlightThreadItem, viaKeyboard: boolean): void => {
+            if (item.rootEvent) {
+                defaultDispatcher.dispatch<ViewRoomPayload>({
+                    action: Action.ViewRoom,
+                    metricsTrigger: "WebUnifiedSearch",
+                    metricsViaKeyboard: viaKeyboard,
+                    room_id: item.room.roomId,
+                    deferred_action: {
+                        action: Action.ShowThread,
+                        rootEvent: item.rootEvent,
+                        initialEvent: item.latestEvent,
+                        highlighted: true,
+                        scrollIntoView: true,
+                    },
+                });
+            } else if (item.latestEvent) {
+                defaultDispatcher.dispatch<ViewRoomPayload>({
+                    action: Action.ViewRoom,
+                    metricsTrigger: "WebUnifiedSearch",
+                    metricsViaKeyboard: viaKeyboard,
+                    room_id: item.room.roomId,
+                    event_id: item.latestEvent.getId(),
+                    highlighted: true,
+                    scroll_into_view: true,
+                });
+            } else {
+                defaultDispatcher.dispatch<ViewRoomPayload>({
+                    action: Action.ViewRoom,
+                    metricsTrigger: "WebUnifiedSearch",
+                    metricsViaKeyboard: viaKeyboard,
+                    room_id: item.room.roomId,
+                });
+            }
+            onFinished();
+        };
+
+        let threadsSection: JSX.Element | undefined;
+        if (spotlightThreads.length > 0) {
+            const visibleThreads = threadsExpanded
+                ? spotlightThreads
+                : spotlightThreads.slice(0, EMPTY_THREADS_INITIAL_LIMIT);
+            const unreadThreads = visibleThreads.filter((t) => t.unread);
+            const readThreads = visibleThreads.filter((t) => !t.unread);
+
+            const renderThreadOption = (item: SpotlightThreadItem): JSX.Element => (
+                <Option
+                    id={`mx_SpotlightDialog_button_thread_${item.thread.id}`}
+                    className="mx_SpotlightDialog_result_multiline"
+                    key={item.thread.id}
+                    onClick={(ev) => openThread(item, ev?.type !== "click")}
+                    aria-labelledby={`mx_SpotlightDialog_button_thread_${item.thread.id}_label`}
+                    aria-describedby={`mx_SpotlightDialog_button_thread_${item.thread.id}_details`}
+                >
+                    <DecoratedRoomAvatar room={item.room} size={AVATAR_SIZE} tooltipProps={{ tabIndex: -1 }} />
+                    <ThreadResultDetails
+                        roomName={item.room.name}
+                        timeLabel={item.timeLabel}
+                        unread={item.unread}
+                        rootPreview={item.rootPreview}
+                        latestPreview={item.latestPreview}
+                        decoration={item.decoration}
+                        labelId={`mx_SpotlightDialog_button_thread_${item.thread.id}_label`}
+                        detailsId={`mx_SpotlightDialog_button_thread_${item.thread.id}_details`}
+                    />
+                </Option>
+            );
+
+            threadsSection = (
+                <div
+                    className="mx_SpotlightDialog_section mx_SpotlightDialog_results mx_SpotlightDialog_threads"
+                    role="group"
+                    aria-labelledby="mx_SpotlightDialog_section_threads"
+                >
+                    <div className="mx_SpotlightDialog_sectionHeader">
+                        <h4 id="mx_SpotlightDialog_section_threads" role="presentation">
+                            {_t("spotlight_dialog|threads_section_title")}
+                        </h4>
+                        {spotlightThreads.length > EMPTY_THREADS_INITIAL_LIMIT && (
+                            <AccessibleButton
+                                kind="link"
+                                className="mx_SpotlightDialog_seeAll"
+                                onClick={() => setThreadsExpanded((prev) => !prev)}
+                            >
+                                {threadsExpanded
+                                    ? _t("spotlight_dialog|show_less")
+                                    : _t("spotlight_dialog|show_all_count", { count: spotlightThreads.length })}
+                            </AccessibleButton>
+                        )}
+                    </div>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_threads">
+                        {unreadThreads.length > 0 && (
+                            <>
+                                <div className="mx_SpotlightDialog_threadsSubheader" role="presentation">
+                                    {_t("spotlight_dialog|threads_unread_heading", { count: unreadThreads.length })}
+                                </div>
+                                {unreadThreads.map(renderThreadOption)}
+                            </>
+                        )}
+                        {readThreads.length > 0 && (
+                            <>
+                                <div className="mx_SpotlightDialog_threadsSubheader" role="presentation">
+                                    {_t("spotlight_dialog|threads_read_heading")}
+                                </div>
+                                {readThreads.map(renderThreadOption)}
+                            </>
+                        )}
+                    </div>
                 </div>
             );
         }
 
-        content = (
-            <>
-                {noResultsSection}
-                {peopleSection}
-                {suggestionsSection}
-                {roomsSection}
-                {spacesSection}
-                {spaceRoomsSection}
-                {publicRoomsSection}
-                {joinRoomSection}
-                {hiddenResultsSection}
-                {otherSearchesSection}
-                {groupChatSection}
-            </>
-        );
-    } else {
         let recentSearchesSection: JSX.Element | undefined;
         if (recentSearches.length) {
             recentSearchesSection = (
@@ -1090,7 +1735,7 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                     tabIndex={-1}
                     aria-labelledby="mx_SpotlightDialog_section_recentSearches"
                 >
-                    <h4>
+                    <h4 role="presentation">
                         <span id="mx_SpotlightDialog_section_recentSearches">
                             {_t("spotlight_dialog|recent_searches_section_title")}
                         </span>
@@ -1098,7 +1743,7 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                             {_t("action|clear")}
                         </AccessibleButton>
                     </h4>
-                    <div>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_recentSearches">
                         {recentSearches.map((room) => {
                             const notification = RoomNotificationStateStore.instance.getRoomState(room);
                             const unreadLabel = roomAriaUnreadLabel(room, notification);
@@ -1141,15 +1786,16 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
 
         content = (
             <>
+                {threadsSection}
                 <div
                     className="mx_SpotlightDialog_section mx_SpotlightDialog_recentlyViewed"
                     role="group"
                     aria-labelledby="mx_SpotlightDialog_section_recentlyViewed"
                 >
-                    <h4 id="mx_SpotlightDialog_section_recentlyViewed">
+                    <h4 id="mx_SpotlightDialog_section_recentlyViewed" role="presentation">
                         {_t("spotlight_dialog|recently_viewed_section_title")}
                     </h4>
-                    <div>
+                    <div role="listbox" aria-labelledby="mx_SpotlightDialog_section_recentlyViewed">
                         {BreadcrumbsStore.instance.rooms
                             .filter((r) => r.roomId !== SDKContextClass.instance.roomViewStore.getRoomId())
                             .map((room) => (
@@ -1242,6 +1888,7 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
         }
 
         if (node) {
+            userMovedFocusRef.current = true;
             rovingContext.dispatch({
                 type: RovingStateActionType.SetFocus,
                 payload: { node },
@@ -1334,14 +1981,19 @@ const SpotlightDialog: React.FC<IProps> = ({ initialText = "", initialFilter = n
                         aria-label={_t("action|search")}
                         aria-describedby="mx_SpotlightDialog_keyboardPrompt"
                     />
-                    {(publicRoomsLoading || peopleLoading || profileLoading) && <Spinner size={24} />}
+                    {(publicRoomsLoading || peopleLoading || profileLoading || messagesLoading) && (
+                        <Spinner size={24} />
+                    )}
                 </div>
 
+                {/* Scrollable results container must be keyboard-focusable (axe scrollable-region-focusable) */}
                 <div
                     ref={scrollContainerRef}
                     id="mx_SpotlightDialog_content"
-                    role="listbox"
-                    aria-activedescendant={activeDescendant}
+                    role="region"
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                    tabIndex={0}
+                    aria-label={_t("spotlight_dialog|search_dialog")}
                     aria-describedby="mx_SpotlightDialog_keyboardPrompt"
                 >
                     {content}

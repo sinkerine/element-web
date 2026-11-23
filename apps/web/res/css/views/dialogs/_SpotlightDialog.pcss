@@ -364,6 +364,22 @@ Please see LICENSE files in the repository root for full details.
                             color: $primary-content;
                         }
                     }
+
+                    .mx_SpotlightDialog_result_messageDetails {
+                        .mx_SpotlightDialog_result_messageRoom,
+                        .mx_SpotlightDialog_result_messageTime,
+                        .mx_SpotlightDialog_result_messageSnippet {
+                            color: $primary-content;
+                        }
+                    }
+
+                    .mx_SpotlightDialog_result_threadDetails {
+                        .mx_SpotlightDialog_result_threadTime,
+                        .mx_SpotlightDialog_result_threadRoot,
+                        .mx_SpotlightDialog_result_threadLatest {
+                            color: $primary-content;
+                        }
+                    }
                 }
 
                 &[aria-selected="true"] .mx_SpotlightDialog_enterPrompt {
@@ -451,6 +467,121 @@ Please see LICENSE files in the repository root for full details.
             color: $secondary-content;
             width: inherit;
             height: inherit;
+        }
+
+        .mx_SpotlightDialog_sectionHeader {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--cpd-space-2x);
+        }
+
+        .mx_SpotlightDialog_seeAll {
+            font-size: $font-12px;
+            line-height: $font-15px;
+            color: $secondary-content;
+            flex-shrink: 0;
+        }
+
+        .mx_SpotlightDialog_threadsSubheader {
+            font-size: $font-11px;
+            line-height: $font-15px;
+            font-weight: var(--cpd-font-weight-semibold);
+            color: $secondary-content;
+            padding: var(--cpd-space-1x) var(--cpd-space-1x) 2px;
+        }
+
+        .mx_SpotlightDialog_notice {
+            font-size: $font-12px;
+            line-height: $font-15px;
+            color: $secondary-content;
+            padding: var(--cpd-space-1x) var(--cpd-space-1x);
+        }
+
+        .mx_SpotlightDialog_result_messageDetails,
+        .mx_SpotlightDialog_result_threadDetails {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            flex: 1;
+            gap: 2px;
+            margin-left: var(--cpd-space-2x);
+        }
+
+        .mx_SpotlightDialog_result_messageHeader,
+        .mx_SpotlightDialog_result_threadHeader {
+            display: flex;
+            align-items: baseline;
+            gap: var(--cpd-space-2x);
+            min-width: 0;
+        }
+
+        .mx_SpotlightDialog_result_messageSender,
+        .mx_SpotlightDialog_result_threadRoom {
+            font-size: $font-14px;
+            line-height: $font-18px;
+            color: $primary-content;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .mx_SpotlightDialog_result_threadRoom_unread {
+            font-weight: var(--cpd-font-weight-semibold);
+        }
+
+        .mx_SpotlightDialog_result_messageRoom,
+        .mx_SpotlightDialog_result_messageTime,
+        .mx_SpotlightDialog_result_threadTime {
+            font-size: $font-12px;
+            line-height: $font-15px;
+            color: $secondary-content;
+            flex-shrink: 0;
+        }
+
+        .mx_SpotlightDialog_result_messageRoom {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex-shrink: 1;
+        }
+
+        .mx_SpotlightDialog_result_threadTime {
+            margin-left: auto;
+        }
+
+        .mx_SpotlightDialog_result_threadDecoration {
+            display: inline-flex;
+            align-items: center;
+            flex-shrink: 0;
+        }
+
+        .mx_SpotlightDialog_result_messageSnippet,
+        .mx_SpotlightDialog_result_threadRoot,
+        .mx_SpotlightDialog_result_threadLatest {
+            font-size: $font-12px;
+            line-height: $font-15px;
+            color: $secondary-content;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+        }
+
+        .mx_SpotlightDialog_result_messageSnippet {
+            -webkit-line-clamp: 2;
+        }
+
+        .mx_SpotlightDialog_result_threadRoot,
+        .mx_SpotlightDialog_result_threadLatest {
+            -webkit-line-clamp: 1;
+        }
+
+        .mx_SpotlightDialog_highlight {
+            background-color: var(--cpd-color-bg-accent-rest);
+            color: var(--cpd-color-text-on-solid-primary);
+            border-radius: 2px;
+            padding: 0 2px;
         }
     }
 }

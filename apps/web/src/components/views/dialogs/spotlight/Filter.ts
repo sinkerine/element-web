@@ -10,4 +10,5 @@ export enum Filter {
     People,
     PublicRooms,
     PublicSpaces,
+    Messages,
 }
