@@ -44,7 +44,7 @@ import RoomHeader from "./RoomHeader";
 import DMRoomMap from "../../../../utils/DMRoomMap";
 import { MatrixClientPeg } from "../../../../MatrixClientPeg";
 import { ScopedRoomContextProvider } from "../../../../contexts/ScopedRoomContext";
-import RoomContext, { type RoomContextType } from "../../../../contexts/RoomContext";
+import RoomContext, { MainSplitContentType, type RoomContextType } from "../../../../contexts/RoomContext";
 import RightPanelStore from "../../../../stores/right-panel/RightPanelStore";
 import { RightPanelPhases } from "../../../../stores/right-panel/RightPanelStorePhases";
 import SettingsStore from "../../../../settings/SettingsStore";
@@ -107,6 +107,7 @@ describe("RoomHeader", () => {
     }
 
     beforeEach(() => {
+        localStorage.setItem("mx_labs_feature_feature_threads_layout", "false");
         client = stubClient();
         room = new Room(ROOM_ID, client, "@alice:example.org", {
             pendingEventOrdering: PendingEventOrdering.Detached,
@@ -135,8 +136,21 @@ describe("RoomHeader", () => {
     });
 
     afterEach(() => {
+        localStorage.removeItem("mx_labs_feature_feature_threads_layout");
         vi.resetAllMocks();
         SettingsStore.reset();
+    });
+
+    it("shows the switch in Threads layout instead of the Threads panel button", async () => {
+        localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+        SettingsStore.reset();
+        vi.spyOn(room, "getMyMembership").mockReturnValue(KnownMembership.Join);
+        roomContext.mainSplitContentType = MainSplitContentType.ThreadsLayout;
+        render(<RoomHeader room={room} />, getWrapper());
+        expect(screen.getByRole("group", { name: "Room layout" })).toBeVisible();
+        const buttons = screen.getAllByRole("button", { name: "Threads" });
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0]).toHaveAttribute("aria-pressed", "true");
     });
 
     it("renders the room header", () => {

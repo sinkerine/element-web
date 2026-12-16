@@ -120,6 +120,24 @@ describe("MessageComposer", () => {
         renderResult.unmount();
     });
 
+    it("reports the server event ID after sending from the WYSIWYG composer", async () => {
+        const client = MatrixClientPeg.safeGet();
+        const room = mkStubRoom("!wysiwyg-send:server", "Room", client);
+        const onMessageSent = vi.fn();
+        const send = vi.spyOn(client, "sendMessage").mockResolvedValueOnce({ event_id: "$root" });
+        await SettingsStore.setValue("feature_wysiwyg_composer", null, SettingLevel.DEVICE, true);
+        wrapAndRender({ room, placeholder: "Start a new thread…", onMessageSent });
+        const editor = await screen.findByRole("textbox", { name: "Message composer" });
+        await waitFor(() => expect(editor).toHaveAttribute("contenteditable", "true"));
+        await userEvent.click(editor);
+        fireEvent.input(editor, { data: "New root", inputType: "insertText" });
+        await waitFor(() => expect(editor).toHaveTextContent("New root"));
+        fireEvent.click(await screen.findByTestId("sendmessagebtn"));
+        await waitFor(() => expect(onMessageSent).toHaveBeenCalledExactlyOnceWith("$root"));
+        expect(send).toHaveBeenCalledWith(room.roomId, null, expect.objectContaining({ body: "New root" }));
+        send.mockRestore();
+    });
+
     it("wysiwyg correctly persists state to and from localStorage", async () => {
         const room = mkStubRoom("!roomId:server", "Room 1", cli);
         const messageText = "Test Text";

@@ -1,0 +1,109 @@
+/*
+Copyright 2026 sinkerine
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.layout,
+.main,
+.rail,
+.stage {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+}
+
+.layout,
+.main {
+    flex: 1;
+}
+
+.main,
+.rail,
+.stage {
+    flex-direction: column;
+}
+
+.rail {
+    flex: 0 0 300px;
+    border-inline-end: 1px solid var(--cpd-color-border-subtle-primary);
+}
+
+.layout[data-narrow="true"] .rail {
+    flex: 1;
+    border: none;
+}
+
+.newThread,
+.back {
+    margin: var(--cpd-space-3x);
+}
+
+.scroll,
+.stage {
+    overflow-y: auto;
+}
+
+.stage {
+    padding: var(--cpd-space-4x);
+    gap: var(--cpd-space-2x);
+}
+
+.status {
+    margin: var(--cpd-space-3x);
+}
+
+.rows {
+    padding: 0 var(--cpd-space-2x);
+    margin: 0;
+    list-style: none;
+}
+
+.row {
+    display: flex;
+    align-items: start;
+    width: 100%;
+    text-align: start;
+    border: none;
+    border-radius: var(--cpd-space-2x);
+    background: transparent;
+    color: var(--cpd-color-text-primary);
+    padding: var(--cpd-space-2x);
+    gap: var(--cpd-space-2x);
+    cursor: pointer;
+
+    &:hover,
+    &[aria-current="true"] {
+        background: var(--cpd-color-bg-subtle-secondary);
+    }
+}
+
+.preview,
+.activity {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cpd-space-1x);
+    font: var(--cpd-font-body-xs-regular);
+    color: var(--cpd-color-text-secondary);
+}
+
+.preview {
+    flex: 1;
+    min-width: 0;
+
+    > * {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    strong {
+        color: var(--cpd-color-text-primary);
+    }
+}
+
+.activity {
+    align-items: end;
+    flex-shrink: 0;
+}

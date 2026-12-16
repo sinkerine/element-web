@@ -27,11 +27,12 @@ describe("shareLocation", () => {
     const content = { test: "location content" } as unknown as LegacyLocationEventContent & MLocationEventContent;
     let client: MatrixClient;
     let shareLocationFn: ShareLocationFn;
+    let onMessageSent: (eventId: string) => void;
 
     beforeEach(() => {
         const makeLocationContent = vi.spyOn(ContentHelpers, "makeLocationContent");
         client = {
-            sendMessage: vi.fn(),
+            sendMessage: vi.fn().mockResolvedValue({ event_id: "$location" }),
         } as unknown as MatrixClient;
 
         vi.mocked(makeLocationContent).mockReturnValue(content);
@@ -41,11 +42,13 @@ describe("shareLocation", () => {
             },
         );
 
-        shareLocationFn = shareLocation(client, roomId, shareType, undefined, () => {});
+        onMessageSent = vi.fn();
+        shareLocationFn = shareLocation(client, roomId, shareType, undefined, vi.fn(), onMessageSent);
     });
 
-    it("should forward the call to doMaybeLocalRoomAction", async () => {
+    it("reports the confirmed location message to its composer", async () => {
         await shareLocationFn({ uri: "https://example.com/" });
         expect(client.sendMessage).toHaveBeenCalledWith(roomId, null, content);
+        expect(onMessageSent).toHaveBeenCalledExactlyOnceWith("$location");
     });
 });

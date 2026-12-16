@@ -121,3 +121,5 @@ export * from "./threads/ThreadOwnMessagesView";
 
 export * from "./room/timeline/event-tile/body/MGalleryBodyView";
 export * from "./room/composer/MediaUploadDialogView";
+export * from "./threads/RoomModeSwitchView";
+export * from "./threads/RoomThreadsLayoutView";

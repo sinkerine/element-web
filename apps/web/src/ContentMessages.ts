@@ -84,7 +84,11 @@ export interface SendContentListOptions {
     captionDraft?: SerializedPart[];
     /** Rich composer drafts use Markdown parts even when the user's plain-text Markdown preference is disabled. */
     captionUseMarkdown?: boolean;
+    /** Receives the server event ID after a confirmed attachment or gallery sends. */
+    onMessageSent?: (eventId: string) => void;
 }
+
+type MediaSendOptions = [captionUseMarkdown?: boolean, onMessageSent?: (eventId: string) => void];
 
 /** The confirmed uploads and the eventual outcome of their caption. */
 export interface SendContentListResult {
@@ -492,7 +496,7 @@ export default class ContentMessages {
      * @param replyToEvent - The event being replied to, if any.
      * @param matrixClient - The Matrix client to use for sending the files.
      * @param context - The context in which the files are being sent.
-     * @param options - Initial caption draft.
+     * @param options - Caption draft and optional send callback.
      * @returns The files queued for upload and the outcome of their caption, if any.
      */
     public async sendContentListToRoom(
@@ -574,6 +578,11 @@ export default class ContentMessages {
             return { queuedCount: 0 };
         }
 
+        const sendOptions: MediaSendOptions = options.onMessageSent
+            ? [options.captionUseMarkdown, options.onMessageSent]
+            : options.captionUseMarkdown === undefined
+              ? []
+              : [options.captionUseMarkdown];
         let promBefore: Promise<unknown> = Promise.resolve();
         const result: SendContentListResult = { queuedCount: 0 };
         // Preserve selection order when attachments are sent as separate events.
@@ -592,7 +601,7 @@ export default class ContentMessages {
                             replyToEvent,
                             loopPromiseBefore,
                             lastCaptionModel,
-                            ...(options.captionUseMarkdown === undefined ? [] : [options.captionUseMarkdown]),
+                            ...sendOptions,
                         ),
                     matrixClient,
                 ).catch(() => false);
@@ -614,7 +623,7 @@ export default class ContentMessages {
                         replyToEvent,
                         undefined,
                         captionModel,
-                        ...(options.captionUseMarkdown === undefined ? [] : [options.captionUseMarkdown]),
+                        ...sendOptions,
                     ),
                 matrixClient,
             ).catch(() => false);
@@ -695,6 +704,7 @@ export default class ContentMessages {
         promBefore?: Promise<unknown>,
         captionModel?: EditorModel,
         captionUseMarkdown?: boolean,
+        onMessageSent?: (eventId: string) => void,
     ): Promise<boolean> {
         const fileName = file.name || _t("common|attachment");
         let content: Omit<MediaEventContent, "info"> & { info: Partial<MediaEventInfo> } = {
@@ -756,6 +766,7 @@ export default class ContentMessages {
 
             dis.dispatch<UploadFinishedPayload>({ action: Action.UploadFinished, upload });
             dis.dispatch({ action: "message_sent" });
+            onMessageSent?.(response.event_id);
             return true;
         } catch (error) {
             // Unwrap UploadFailedError to get the underlying error
@@ -820,6 +831,7 @@ export default class ContentMessages {
         promBefore?: Promise<unknown>,
         captionModel?: EditorModel,
         captionUseMarkdown?: boolean,
+        onMessageSent?: (eventId: string) => void,
     ): Promise<boolean> {
         await this.ensureMediaConfigFetched(matrixClient);
         if (
@@ -829,6 +841,11 @@ export default class ContentMessages {
         )
             return false;
         if (files.length === 1) {
+            const sendOptions: MediaSendOptions = onMessageSent
+                ? [captionUseMarkdown, onMessageSent]
+                : captionUseMarkdown === undefined
+                  ? []
+                  : [captionUseMarkdown];
             return this.sendContentToRoom(
                 files[0],
                 roomId,
@@ -837,7 +854,7 @@ export default class ContentMessages {
                 replyToEvent,
                 promBefore,
                 captionModel,
-                ...(captionUseMarkdown === undefined ? [] : [captionUseMarkdown]),
+                ...sendOptions,
             );
         }
         const total = files.reduce((size, file) => size + file.size, 0);
@@ -878,9 +895,14 @@ export default class ContentMessages {
             if (upload.cancelled) throw new UploadCanceledError();
             const threadId = relation?.rel_type === THREAD_RELATION_TYPE.name ? relation.event_id : null;
             // The SDK does not yet include MSC4274 in its room message content union.
-            await matrixClient.sendMessage(roomId, threadId ?? null, content as unknown as RoomMessageEventContent);
+            const response = await matrixClient.sendMessage(
+                roomId,
+                threadId ?? null,
+                content as unknown as RoomMessageEventContent,
+            );
             dis.dispatch<UploadFinishedPayload>({ action: Action.UploadFinished, upload });
             dis.dispatch({ action: "message_sent" });
+            onMessageSent?.(response.event_id);
             return true;
         } catch (error) {
             const cause = error instanceof UploadFailedError ? error.cause : error;

@@ -1606,6 +1606,8 @@
         "sliding_sync_description": "Under active development, cannot be disabled. Currently, not compatible with Element Call.",
         "sliding_sync_disabled_notice": "Sign in again to disable",
         "sliding_sync_server_no_support": "Your server lacks support",
+        "threads_layout": "Threads layout",
+        "threads_layout_description": "Use a thread list and new-thread composer as the default view in joined rooms.",
         "unrealiable_e2e": "Unreliable in encrypted rooms",
         "url_preview_bundle": "URL Preview Bundle (MSC4095)",
         "url_preview_bundle_description": "Sends URL previews bundled with the message content",
@@ -3339,21 +3341,20 @@
     "threads": {
         "all_threads": "All threads",
         "all_threads_description": "Shows all threads from current room",
-        "back_to_room": "Back to room",
-        "collapse_thread": "Collapse thread",
         "count_of_reply": {
             "one": "%(count)s reply",
             "other": "%(count)s replies"
         },
         "empty_description": "Use “%(replyInThread)s” when hovering over a message.",
         "empty_title": "Threads help keep your conversations on-topic and easy to track.",
-        "expand_thread": "Expand thread",
-        "full_page_load_error": "Couldn't load this thread.",
         "mark_all_read": "Mark all as read",
         "my_threads": "My threads",
         "my_threads_description": "Shows all threads you've participated in",
         "open_thread": "Open thread",
         "show_thread_filter": "Show:"
+    },
+    "threads_layout": {
+        "start_composing": "Start a new thread…"
     },
     "threads_view": {
         "all_read": "All read",

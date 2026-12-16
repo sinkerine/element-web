@@ -40,12 +40,13 @@ describe("<VoiceRecordComposerTile/>", () => {
     let mockRecorder: VoiceMessageRecording;
     let mockUpload: IUpload;
     let mockClient: MatrixClient;
+    let onMessageSent: (eventId: string) => void;
     const roomId = "!room:example.com";
 
     beforeEach(() => {
         mockClient = {
             getSafeUserId: vi.fn().mockReturnValue("@alice:example.com"),
-            sendMessage: vi.fn(),
+            sendMessage: vi.fn().mockResolvedValue({ event_id: "$voice" }),
         } as unknown as MatrixClient;
         MatrixClientPeg.get = () => mockClient;
         MatrixClientPeg.safeGet = () => mockClient;
@@ -55,9 +56,11 @@ describe("<VoiceRecordComposerTile/>", () => {
         } as unknown as Room;
 
         voiceRecordComposerTile = createRef();
+        onMessageSent = vi.fn();
         const props = {
             room,
             ref: voiceRecordComposerTile,
+            onMessageSent,
         };
         mockUpload = {
             mxc: "mxc://example.com/voice",
@@ -97,8 +100,9 @@ describe("<VoiceRecordComposerTile/>", () => {
     });
 
     describe("send", () => {
-        it("should send the voice recording", async () => {
+        it("reports the confirmed voice recording to its composer", async () => {
             await voiceRecordComposerTile.current!.send();
+            expect(onMessageSent).toHaveBeenCalledExactlyOnceWith("$voice");
             expect(mockClient.sendMessage).toHaveBeenCalledWith(roomId, {
                 "body": "Voice message",
                 "file": undefined,

@@ -73,6 +73,7 @@ export class RoomUploadViewModel
     implements UploadButtonViewActions
 {
     private readonly uploadSelectFns = new Map<string, ComposerApiFileUploadOption["onSelected"]>();
+    private onMessageSent?: (eventId: string) => void;
     private captionDraftSource: CaptionDraftSource | null = null;
 
     /** Register the composer supplying caption drafts, or null when it unmounts. */
@@ -92,7 +93,11 @@ export class RoomUploadViewModel
             this.replyToEvent,
             this.client,
             this.timelineRenderingType,
-            { captionDraft, ...(captionUseMarkdown === undefined ? {} : { captionUseMarkdown }) },
+            {
+                captionDraft,
+                ...(captionUseMarkdown === undefined ? {} : { captionUseMarkdown }),
+                ...(this.onMessageSent ? { onMessageSent: this.onMessageSent } : {}),
+            },
         );
         if (captionDraft && result.caption && this.threadRelation?.event_id === threadId) source?.clearCaptionDraft();
         if (result.caption) {
@@ -166,6 +171,11 @@ export class RoomUploadViewModel
     private readonly onUploaderOptionsChanged = (option: ComposerApiFileUploadOption): void => {
         this.uploadSelectFns.set(option.type, option.onSelected);
         this.updateOptions();
+    };
+
+    /** Report confirmed uploads to the composer that initiated them. */
+    public setOnMessageSent = (onMessageSent?: (eventId: string) => void): void => {
+        this.onMessageSent = onMessageSent;
     };
 
     public setReplyToEvent = (replyToEvent?: MatrixEvent): void => {
@@ -257,9 +267,11 @@ export function useRoomUploadViewModel(): RoomUploadViewModel {
 export function RoomUploadContextProvider({
     children,
     threadRelation,
+    onMessageSent,
 }: {
     children: ReactNode;
     threadRelation?: IEventRelation;
+    onMessageSent?: (eventId: string) => void;
 }): ReactNode {
     const { room, timelineRenderingType, replyToEvent } = useScopedRoomContext(
         "room",
@@ -299,6 +311,10 @@ export function RoomUploadContextProvider({
     useEffect(() => {
         vm.setThreadRelation(threadRelation);
     }, [vm, threadRelation]);
+
+    useEffect(() => {
+        vm.setOnMessageSent(onMessageSent);
+    }, [vm, onMessageSent]);
 
     const onInputChange: ChangeEventHandler<HTMLInputElement> = useCallback(
         (ev) => {

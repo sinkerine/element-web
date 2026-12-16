@@ -98,6 +98,7 @@ export class ElementWidgetDriver extends WidgetDriver {
         private forWidgetKind: WidgetKind,
         virtual: boolean,
         private inRoomId?: string,
+        private readonly getOnStickerSent?: () => ((eventId: string) => void) | undefined,
     ) {
         super();
 
@@ -326,6 +327,11 @@ export class ElementWidgetDriver extends WidgetDriver {
     ): Promise<ISendEventDetails> {
         const { client, roomId } = this.getSendEventTarget(targetRoomId);
 
+        // Resolve the originating picker before awaiting the send, since the widget can outlive the composer.
+        const onStickerSent =
+            stateKey === null && eventType === EventType.Sticker && roomId === this.inRoomId
+                ? this.getOnStickerSent?.()
+                : undefined;
         let r: { event_id: string } | null;
         if (stateKey !== null) {
             // state event
@@ -360,6 +366,7 @@ export class ElementWidgetDriver extends WidgetDriver {
             }
         }
 
+        onStickerSent?.(r.event_id);
         return { roomId, eventId: r.event_id };
     }
 

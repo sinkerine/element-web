@@ -39,6 +39,7 @@ export const CONFIG_JSON: Partial<Config> = {
     features: {
         // We don't want to go through the feature announcement during the e2e test
         feature_release_announcement: false,
+        feature_threads_layout: false,
     },
 };
 

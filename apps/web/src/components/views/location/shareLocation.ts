@@ -101,11 +101,17 @@ const handleShareError = (error: unknown, openMenu: () => void, shareType: Locat
 };
 
 export const shareLiveLocation =
-    (client: MatrixClient, roomId: string, displayName: string, openMenu: () => void): ShareLocationFn =>
+    (
+        client: MatrixClient,
+        roomId: string,
+        displayName: string,
+        openMenu: () => void,
+        onMessageSent?: (eventId: string) => void,
+    ): ShareLocationFn =>
     async ({ timeout }): Promise<void> => {
         const description = _t("location_sharing|live_description", { displayName });
         try {
-            await OwnBeaconStore.instance.createLiveBeacon(
+            const eventId = await OwnBeaconStore.instance.createLiveBeacon(
                 roomId,
                 ContentHelpers.makeBeaconInfoContent(
                     timeout ?? DEFAULT_LIVE_DURATION,
@@ -114,6 +120,7 @@ export const shareLiveLocation =
                     LocationAssetType.Self,
                 ),
             );
+            if (eventId) onMessageSent?.(eventId);
         } catch (error) {
             handleShareError(error, openMenu, LocationShareType.Live);
         }
@@ -126,6 +133,7 @@ export const shareLocation =
         shareType: LocationShareType,
         relation: IEventRelation | undefined,
         openMenu: () => void,
+        onMessageSent?: (eventId: string) => void,
     ): ShareLocationFn =>
     async ({ uri, timestamp }): Promise<void> => {
         if (!uri) return;
@@ -139,11 +147,12 @@ export const shareLocation =
                 undefined,
                 assetType,
             ) as RoomMessageEventContent;
-            await doMaybeLocalRoomAction(
+            const { event_id } = await doMaybeLocalRoomAction(
                 roomId,
                 (actualRoomId: string) => client.sendMessage(actualRoomId, threadId, content),
                 client,
             );
+            onMessageSent?.(event_id);
         } catch (error) {
             handleShareError(error, openMenu, shareType);
         }

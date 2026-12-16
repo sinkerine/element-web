@@ -41,6 +41,7 @@ interface IProps {
     room: Room;
     relation?: IEventRelation;
     replyToEvent?: MatrixEvent;
+    onMessageSent?: (eventId: string) => void;
 }
 
 interface IState {
@@ -88,17 +89,18 @@ export default class VoiceRecordComposerTile extends React.PureComponent<IProps,
 
     // called by composer
     public async send(): Promise<void> {
-        if (!this.state.recorder) {
+        const { recorder } = this.state;
+        if (!recorder) {
             throw new Error("No recording started - cannot send anything");
         }
 
-        const { replyToEvent, relation } = this.props;
+        const { replyToEvent, relation, onMessageSent, room } = this.props;
 
-        await this.state.recorder.stop();
+        await recorder.stop();
 
         let upload: IUpload;
         try {
-            upload = await this.state.recorder.upload(this.voiceRecordingId);
+            upload = await recorder.upload(this.voiceRecordingId);
         } catch (e) {
             logger.error("Error uploading voice message:", e);
 
@@ -111,11 +113,11 @@ export default class VoiceRecordComposerTile extends React.PureComponent<IProps,
         try {
             const content = createVoiceMessageContent(
                 upload.mxc,
-                this.state.recorder.contentType,
-                Math.round(this.state.recorder.durationSeconds * 1000),
-                this.state.recorder.contentLength,
+                recorder.contentType,
+                Math.round(recorder.durationSeconds * 1000),
+                recorder.contentLength,
                 upload.encrypted,
-                this.state.recorder.getPlayback().thumbnailWaveform.map((v) => Math.round(v * 1024)),
+                recorder.getPlayback().thumbnailWaveform.map((v) => Math.round(v * 1024)),
             );
 
             // Attach mentions, which really only applies if there's a replyToEvent.
@@ -132,11 +134,14 @@ export default class VoiceRecordComposerTile extends React.PureComponent<IProps,
                 });
             }
 
-            // we don't care if it fails, it'll get queued.
+            // Let the timeline handle failed sends without delaying recorder disposal.
             void doMaybeLocalRoomAction(
-                this.props.room.roomId,
+                room.roomId,
                 (actualRoomId: string) => MatrixClientPeg.safeGet().sendMessage(actualRoomId, content),
-                this.props.room.client,
+                room.client,
+            ).then(
+                (response) => onMessageSent?.(response.event_id),
+                (error) => logger.error("Error sending voice message:", error),
             );
         } catch (e) {
             logger.error("Error sending voice message:", e);

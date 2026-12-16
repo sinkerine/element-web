@@ -67,7 +67,6 @@ import * as StorageManager from "../../utils/StorageManager";
 import type LoggedInViewType from "./LoggedInView";
 import LoggedInView from "./LoggedInView";
 import { Action } from "../../dispatcher/actions";
-import { formatFullPageThreadPath, parseFullPageThreadPath } from "../../utils/fullPageThreadPath";
 import { hideToast as hideAnalyticsToast, showToast as showAnalyticsToast } from "../../toasts/AnalyticsToast";
 import { showToast as showNotificationsToast } from "../../toasts/DesktopNotificationsToast";
 import { type OpenToTabPayload } from "../../dispatcher/payloads/OpenToTabPayload";
@@ -194,7 +193,6 @@ interface IState {
     // what ID an alias points at.
     currentRoomId: string | null;
     /** The expanded-thread URL suffix for the current room, if any. */
-    currentFullPageThreadPath?: string;
     // If we're trying to just view a user ID (i.e. /user URL), this is it
     currentUserId: string | null;
     // Parameters used in the registration dance with the IS
@@ -764,14 +762,10 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                     event.getType() === EventType.RoomCanonicalAlias &&
                     event.getRoomId() === this.state.currentRoomId
                 ) {
-                    // Re-view the current destination so alias updates preserve an expanded thread in the URL.
-                    const fullPageThreadPath = parseFullPageThreadPath(this.state.currentFullPageThreadPath);
+                    // Re-view the current room to update its displayed alias.
                     void this.viewRoom({
                         action: Action.ViewRoom,
                         room_id: this.state.currentRoomId,
-                        full_page_thread_id: fullPageThreadPath?.threadId,
-                        event_id: fullPageThreadPath?.eventId,
-                        highlighted: Boolean(fullPageThreadPath?.eventId),
                         metricsTrigger: undefined, // room doesn't change
                     });
                 }
@@ -940,6 +934,13 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 break;
             case Action.ShowThread: {
                 const { rootEvent, initialEvent, highlighted, scrollIntoView, push } = payload as ShowThreadPayload;
+                const roomId = rootEvent.getRoomId();
+                if (
+                    roomId &&
+                    roomId === this.state.currentRoomId &&
+                    this.stores.roomViewStore.isThreadsLayoutActive(roomId)
+                )
+                    break;
 
                 const threadViewCard = {
                     phase: RightPanelPhases.ThreadView,
@@ -1071,20 +1072,7 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             localStorage?.setItem("mx_last_room_id", room.roomId);
         }
 
-        const fullPageThreadPath = roomInfo.full_page_thread_id
-            ? formatFullPageThreadPath(
-                  roomInfo.full_page_thread_id,
-                  roomInfo.highlighted ? roomInfo.event_id : undefined,
-              )
-            : undefined;
-        const previousFullPageThreadPath =
-            this.state.page_type === PageType.RoomView ? this.state.currentFullPageThreadPath : undefined;
-        // Canonicalize aliases without replacing navigation into or out of an expanded-thread destination.
-        let replaceLast =
-            presentedId[0] === "#" &&
-            roomInfo.room_id === this.state.currentRoomId &&
-            fullPageThreadPath === previousFullPageThreadPath;
-
+        let replaceLast = presentedId[0] === "#" && roomInfo.room_id === this.state.currentRoomId;
         if (isLocalRoom(this.state.currentRoomId)) {
             // Replace local room history items
             replaceLast = true;
@@ -1098,16 +1086,13 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
             roomInfo.justCreatedOpts = roomInfo.justCreatedOpts ?? this.state.roomJustCreatedOpts;
         }
 
-        if (fullPageThreadPath) {
-            presentedId += "/" + fullPageThreadPath;
-        } else if (roomInfo.event_id && roomInfo.highlighted) {
+        if (roomInfo.event_id && roomInfo.highlighted) {
             presentedId += "/" + roomInfo.event_id;
         }
         this.setState(
             {
                 view: Views.LOGGED_IN,
                 currentRoomId: roomInfo.room_id ?? null,
-                currentFullPageThreadPath: fullPageThreadPath,
                 page_type: PageType.RoomView,
                 threepidInvite: roomInfo.threepid_invite,
                 roomOobData: roomInfo.oob_data,
@@ -2007,16 +1992,9 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 eventOffset = domainOffset + room.substring(domainOffset).indexOf("/");
             }
             const roomString = room.substring(0, eventOffset);
-            let eventId: string | undefined = room.substring(eventOffset + 1); // empty string if no event id given
-
-            // Previously we pulled the eventID from the segments in such a way
-            // where if there was no eventId then we'd get undefined. However, we
-            // now do a splice and join to handle v3 event IDs which results in
-            // an empty string. To maintain our potential contract with the rest
-            // of the app, we coerce the eventId to be undefined where applicable.
-            if (!eventId) eventId = undefined;
-            const threadPath = parseFullPageThreadPath(eventId);
-            if (threadPath) eventId = threadPath.eventId;
+            const eventSuffix = room.substring(eventOffset + 1);
+            // Only a Matrix event ID can target an event in a room permalink.
+            const eventId = eventSuffix.startsWith("$") || eventSuffix.startsWith("%24") ? eventSuffix : undefined;
 
             // TODO: Handle encoded room/event IDs: https://github.com/vector-im/element-web/issues/9149
 
@@ -2066,7 +2044,6 @@ export default class MatrixChat extends React.PureComponent<IProps, IState> {
                 room_id: undefined,
                 metricsTrigger: undefined, // unknown or external trigger
             };
-            if (threadPath) payload.full_page_thread_id = threadPath.threadId;
             if (roomString[0] === "#") {
                 payload.room_alias = roomString;
             } else {

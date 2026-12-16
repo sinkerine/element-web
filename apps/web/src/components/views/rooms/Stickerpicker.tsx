@@ -37,6 +37,7 @@ const PERSISTED_ELEMENT_KEY = "stickerPicker";
 interface IProps {
     room: Room;
     threadId?: string | null;
+    onMessageSent?: (eventId: string) => void;
     isStickerPickerOpen: boolean;
     menuPosition?: any;
     setStickerPickerOpen: (isStickerPickerOpen: boolean) => void;
@@ -280,6 +281,7 @@ export default class Stickerpicker extends React.PureComponent<IProps, IState> {
                                 app={stickerApp}
                                 room={this.props.room}
                                 threadId={this.props.threadId}
+                                onStickerSent={this.props.isStickerPickerOpen ? this.props.onMessageSent : undefined}
                                 fullWidth={true}
                                 userId={this.context.client?.credentials.userId ?? undefined}
                                 creatorUserId={

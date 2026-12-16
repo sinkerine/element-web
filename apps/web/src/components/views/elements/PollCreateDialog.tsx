@@ -33,6 +33,7 @@ import { doMaybeLocalRoomAction } from "../../../utils/local-room";
 interface IProps {
     room: Room;
     threadId?: string;
+    onMessageSent?: (eventId: string) => void;
     editingMxEvent?: MatrixEvent; // Truthy if we are editing an existing poll
     onFinished(pollCreated?: boolean): void;
 }
@@ -175,7 +176,10 @@ export default class PollCreateDialog extends ScrollableBaseModal<IProps, IState
                 ),
             this.matrixClient,
         )
-            .then(() => this.props.onFinished(true))
+            .then(({ event_id }) => {
+                if (!this.props.editingMxEvent) this.props.onMessageSent?.(event_id);
+                this.props.onFinished(true);
+            })
             .catch((e) => {
                 console.error("Failed to post poll:", e);
                 const { finished } = Modal.createDialog(QuestionDialog, {

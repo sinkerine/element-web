@@ -31,6 +31,7 @@ import { IS_MAC } from "../Keyboard";
 import UIFeatureController from "./controllers/UIFeatureController";
 import UIComponentController from "./controllers/UIComponentController";
 import { UIComponent, UIFeature } from "./UIFeature";
+import { type RoomViewMode } from "./enums/RoomViewMode";
 import { Layout } from "./enums/Layout";
 import { TokenizerMode } from "./enums/TokenizerMode";
 import ReducedMotionController from "./controllers/ReducedMotionController";
@@ -217,6 +218,8 @@ export interface Settings {
     [Features.NotificationSettings2]: IFeature;
     "feature_msc3531_hide_messages_pending_moderation": IFeature;
     "feature_latex_maths": IFeature;
+    "feature_threads_layout": IFeature;
+    "RoomView.mode": IBaseSetting<RoomViewMode | null>;
     "feature_interactive_ui": IFeature;
     "feature_wysiwyg_composer": IFeature;
     "feature_mjolnir": IFeature;
@@ -489,6 +492,19 @@ export const SETTINGS: Settings = {
         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
         supportedLevelsAreOrdered: true,
         default: true,
+    },
+    "feature_threads_layout": {
+        isFeature: true,
+        labsGroup: LabGroup.Messaging,
+        displayName: _td("labs|threads_layout"),
+        description: _td("labs|threads_layout_description"),
+        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG_PRIORITISED,
+        supportedLevelsAreOrdered: true,
+        default: true,
+    },
+    "RoomView.mode": {
+        supportedLevels: [SettingLevel.ROOM_DEVICE],
+        default: null,
     },
     "feature_latex_maths": {
         isFeature: true,

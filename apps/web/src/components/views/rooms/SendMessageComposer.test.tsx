@@ -368,10 +368,17 @@ describe("<SendMessageComposer/>", () => {
 
         it("sends text on Enter without opening an attachment dialog", async () => {
             const send = vi.spyOn(ContentMessages.sharedInstance(), "sendContentListToRoom");
-            const { container } = getComponent();
+            const onMessageSent = vi.fn();
+            vi.mocked(mockClient.sendMessage).mockResolvedValueOnce({ event_id: "$root" });
+            const { container } = getComponent({ onMessageSent });
             addTextToComposer(container, "a message");
             fireEvent.keyDown(container.querySelector(".mx_SendMessageComposer")!, { key: "Enter" });
-            await waitFor(() => expect(mockClient.sendMessage).toHaveBeenCalled());
+            await waitFor(() => expect(onMessageSent).toHaveBeenCalledExactlyOnceWith("$root"));
+            expect(mockClient.sendMessage).toHaveBeenCalledWith(
+                "myfakeroom",
+                null,
+                expect.objectContaining({ body: "a message" }),
+            );
             expect(send).not.toHaveBeenCalled();
             send.mockRestore();
         });

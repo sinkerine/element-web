@@ -207,6 +207,8 @@ export class WidgetMessaging extends TypedEventEmitter<WidgetMessagingEvent, Wid
         this.stickyPromise = options.stickyPromise;
     }
 
+    public onStickerSent?: (eventId: string) => void;
+
     private _widgetApi: ClientWidgetApi | null = null;
     private set widgetApi(value: ClientWidgetApi | null) {
         this._widgetApi = value;
@@ -304,7 +306,13 @@ export class WidgetMessaging extends TypedEventEmitter<WidgetMessagingEvent, Wid
         if (this.widgetApi !== null) return;
 
         this.iframe = iframe;
-        const driver = new ElementWidgetDriver(this.widget, this.kind, this.virtual, this.roomId);
+        const driver = new ElementWidgetDriver(
+            this.widget,
+            this.kind,
+            this.virtual,
+            this.roomId,
+            () => this.onStickerSent,
+        );
 
         this.widgetApi = new ClientWidgetApi(this.widget, iframe, driver);
         this.widgetApi.once("ready", () => {

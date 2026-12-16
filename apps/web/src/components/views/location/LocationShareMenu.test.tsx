@@ -128,7 +128,7 @@ describe("<LocationShareMenu />", () => {
     beforeEach(async () => {
         vi.spyOn(logger, "error").mockRestore();
         vi.mocked(SettingsStore).getValue.mockReturnValue(false);
-        mockClient.sendMessage.mockClear();
+        mockClient.sendMessage.mockClear().mockResolvedValue({ event_id: "$location" });
         mockClient.unstable_createLiveBeacon.mockClear().mockResolvedValue({ event_id: "1" });
         vi.spyOn(MatrixClientPeg, "get").mockReturnValue(mockClient as unknown as MatrixClient);
         vi.mocked(Modal).createDialog.mockClear();
@@ -381,20 +381,22 @@ describe("<LocationShareMenu />", () => {
             expect(queryByText(shareTypeLabels[LocationShareType.Live])).not.toBeInTheDocument();
         });
 
-        it("creates beacon info event on submission", async () => {
+        it("reports the confirmed live beacon to its composer", async () => {
             const onFinished = vi.fn();
-            const { getByText } = getComponent({ onFinished });
+            const onMessageSent = vi.fn();
+            const { getByText } = getComponent({ onFinished, onMessageSent });
 
             // advance to location picker
             setShareType(getByText, LocationShareType.Live);
             setLocationGeolocate();
 
-            fireEvent.click(getByText("Share location"));
+            fireEvent.submit(getByText("Share location").closest("form")!);
 
             // flush stopping existing beacons promises
             await flushPromisesWithFakeTimers();
 
             expect(onFinished).toHaveBeenCalled();
+            expect(onMessageSent).toHaveBeenCalledExactlyOnceWith("1");
             const [eventRoomId, eventContent] = mockClient.unstable_createLiveBeacon.mock.calls[0];
             expect(eventRoomId).toEqual(defaultProps.roomId);
             expect(eventContent).toEqual(

@@ -371,6 +371,21 @@
     "threads": {
         "error_start_thread_existing_relation": "You can't start a thread from this message."
     },
+    "threads_layout": {
+        "back_to_threads": "Back to threads",
+        "composer_hint": "Write a message to start a new thread.",
+        "empty": "No threads yet",
+        "empty_hint": "Start the first thread in this room.",
+        "loading": "Loading threads…",
+        "new_thread": "New thread",
+        "reply_count": {
+            "one": "1 reply",
+            "other": "%(count)s replies"
+        },
+        "room_layout": "Room layout",
+        "room_threads": "Room threads",
+        "timeline": "Timeline"
+    },
     "threads_view": {
         "caught_up": "You're all caught up",
         "escape_hint": "Esc to leave",

@@ -397,7 +397,7 @@ export class OwnBeaconStore extends AsyncStoreWithClient<OwnBeaconStoreState> {
     public createLiveBeacon = async (
         roomId: Room["roomId"],
         beaconInfoContent: MBeaconInfoEventContent,
-    ): Promise<void> => {
+    ): Promise<string | undefined> => {
         if (!this.matrixClient) return;
         // explicitly stop any live beacons this user has
         // to ensure they remain stopped
@@ -412,6 +412,7 @@ export class OwnBeaconStore extends AsyncStoreWithClient<OwnBeaconStoreState> {
         );
 
         storeLocallyCreateBeaconEventId(event_id);
+        return event_id;
     };
 
     /**

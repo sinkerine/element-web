@@ -1,0 +1,63 @@
+/*
+Copyright 2026 sinkerine
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.mx_MainSplit_threadsLayout {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+
+    .mx_ThreadView {
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+    }
+
+    [data-narrow="true"] .mx_MessageComposer {
+        .mx_MessageComposer_wrapper {
+            padding-inline: 0;
+        }
+
+        .mx_MessageComposer_row {
+            /* Keep the action buttons from squeezing the editable to zero width. */
+            flex-direction: column;
+            align-items: stretch;
+            gap: var(--cpd-space-2x);
+        }
+
+        .mx_MessageComposer_e2eIconWrapper {
+            position: static;
+        }
+
+        .mx_MessageComposer_actions {
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+    }
+}
+
+.mx_RoomThreadsLayout_newComposer {
+    .mx_SendMessageComposer .mx_BasicMessageComposer .mx_BasicMessageComposer_input {
+        /* Include the classic editor's padding in the visible height cap. */
+        box-sizing: border-box;
+    }
+
+    .mx_SendMessageComposer .mx_BasicMessageComposer .mx_BasicMessageComposer_input,
+    .mx_SendWysiwygComposer
+        .mx_WysiwygComposer_Editor
+        .mx_WysiwygComposer_Editor_container
+        .mx_WysiwygComposer_Editor_content {
+        line-height: 1.5;
+        min-height: 9em;
+        max-height: 45vh;
+        margin: 0;
+        overflow-y: auto;
+    }
+
+    .mx_MessageComposer_row {
+        align-items: flex-end;
+    }
+}

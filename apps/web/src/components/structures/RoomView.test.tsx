@@ -11,7 +11,6 @@ Please see LICENSE files in the repository root for full details.
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock, type MockedObject } from "vitest";
 import React, { createRef, useImperativeHandle, type RefObject } from "react";
 import {
-    ClientEvent,
     EventTimeline,
     EventType,
     type IEvent,
@@ -47,13 +46,16 @@ import {
     untilDispatch,
 } from "test-utils";
 
+import { mkThread } from "test-utils/threads";
+
 import { MatrixClientPeg } from "../../MatrixClientPeg";
 import { Action } from "../../dispatcher/actions";
 import defaultDispatcher from "../../dispatcher/dispatcher";
+import { type ShowThreadPayload } from "../../dispatcher/payloads/ShowThreadPayload";
 import { type ViewRoomPayload } from "../../dispatcher/payloads/ViewRoomPayload";
 import { RoomView } from "./RoomView";
-import TimelinePanel from "./TimelinePanel";
 import SettingsStore from "../../settings/SettingsStore";
+import { RoomViewMode } from "../../settings/enums/RoomViewMode";
 import { SettingLevel } from "../../settings/SettingLevel";
 import DMRoomMap from "../../utils/DMRoomMap";
 import { NotificationState } from "../../stores/notifications/NotificationState";
@@ -76,13 +78,10 @@ import MediaDeviceHandler, { MediaDeviceKindEnum } from "../../MediaDeviceHandle
 import Modal, { type ComponentProps } from "../../Modal.tsx";
 import ErrorDialog from "../views/dialogs/ErrorDialog.tsx";
 import * as pinnedEventHooks from "../../hooks/usePinnedEvents";
-import { MainSplitContentType, TimelineRenderingType } from "../../contexts/RoomContext";
+import { TimelineRenderingType } from "../../contexts/RoomContext";
 import { ModuleApi } from "../../modules/Api";
 import MatrixClientBackedController from "../../settings/controllers/MatrixClientBackedController.ts";
 import { type ComposerInsertPayload, ComposerType } from "../../dispatcher/payloads/ComposerInsertPayload.ts";
-
-import { mkThread } from "test-utils/threads";
-import * as EventUtils from "../../utils/EventUtils";
 
 // Used by group calls
 vi.spyOn(MediaDeviceHandler, "getDevices").mockResolvedValue({
@@ -123,6 +122,8 @@ describe("RoomView", () => {
     filterConsole("RVS update", "does not have an m.room.create event", "Current version: 1", "Version capability");
 
     beforeEach(() => {
+        localStorage.setItem("mx_labs_feature_feature_threads_layout", "false");
+        SettingsStore.reset();
         mockPlatformPeg({ reload: () => {} });
         cli = vi.mocked(stubClient());
         MatrixClientBackedController.matrixClient = cli;
@@ -150,6 +151,7 @@ describe("RoomView", () => {
     });
 
     afterEach(() => {
+        localStorage.removeItem("mx_labs_feature_feature_threads_layout");
         unmockPlatformPeg();
         vi.clearAllMocks();
 
@@ -163,6 +165,7 @@ describe("RoomView", () => {
     const mountRoomView = async (
         ref?: RefObject<RoomView | null>,
         props?: Partial<ComponentProps<typeof RoomView>>,
+        reactStrictMode = false,
     ): Promise<RenderResult> => {
         if (stores.roomViewStore.getRoomId() !== room.roomId) {
             const switchedRoom = new Promise<void>((resolve) => {
@@ -196,6 +199,7 @@ describe("RoomView", () => {
                 {...props}
             />,
             {
+                reactStrictMode,
                 wrapper: ({ children }) => (
                     <MatrixClientContext.Provider value={cli}>
                         <SDKContext.Provider value={stores}>{children}</SDKContext.Provider>
@@ -250,438 +254,233 @@ describe("RoomView", () => {
         return ref.current!;
     };
 
-    describe("full page thread", () => {
-        let root: MatrixEvent;
+    it("reports a confirmed legacy sticker to the originating composer callback", async () => {
+        await renderRoomView();
+        const onStickerSent = vi.fn();
+        cli.sendStickerMessage.mockResolvedValue({ event_id: "$sticker" });
+        await act(async () => {
+            defaultDispatcher.dispatch(
+                {
+                    action: "post_sticker_message",
+                    roomId: room.roomId,
+                    onStickerSent,
+                    data: {
+                        content: { url: "mxc://example.org/sticker", info: {} },
+                        description: "Sticker",
+                        threadId: null,
+                    },
+                },
+                true,
+            );
+        });
+        expect(cli.sendStickerMessage).toHaveBeenCalledWith(
+            room.roomId,
+            null,
+            "mxc://example.org/sticker",
+            {},
+            "Sticker",
+        );
+        expect(onStickerSent).toHaveBeenCalledExactlyOnceWith("$sticker");
+    });
 
+    describe("Threads layout", () => {
         beforeEach(() => {
+            localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+            SettingsStore.reset();
             vi.spyOn(room, "getMyMembership").mockReturnValue(KnownMembership.Join);
-            vi.spyOn(cli, "supportsThreads").mockReturnValue(true);
-            const result = mkThread({
+            vi.spyOn(room, "createThreadsTimelineSets").mockResolvedValue(null);
+            vi.spyOn(room, "fetchRoomThreads").mockResolvedValue();
+        });
+
+        it("defaults to Threads and preserves a room choice while the flag is off", async () => {
+            await mountRoomView();
+            expect(await screen.findByRole("region", { name: "Room threads" })).toBeVisible();
+            expect(stores.roomViewStore.isThreadsLayoutActive(room.roomId)).toBe(true);
+            await act(() =>
+                SettingsStore.setValue("RoomView.mode", room.roomId, SettingLevel.ROOM_DEVICE, RoomViewMode.Timeline),
+            );
+            expect(screen.getByTestId("timeline")).toBeVisible();
+            expect(stores.roomViewStore.isThreadsLayoutActive(room.roomId)).toBe(false);
+            expect(SettingsStore.getValue("RoomView.mode", "!other:test")).toBeNull();
+            await act(() => SettingsStore.setValue("feature_threads_layout", null, SettingLevel.DEVICE, false));
+            expect(screen.queryByRole("group", { name: "Room layout" })).toBeNull();
+            await act(() => SettingsStore.setValue("feature_threads_layout", null, SettingLevel.DEVICE, true));
+            expect(screen.getByRole("button", { name: "Timeline", pressed: true })).toBeVisible();
+        });
+
+        it("switches the selected thread body with the header mode and restores the choice on remount", async () => {
+            const { rootEvent } = mkThread({
                 room,
                 client: cli,
-                authorId: cli.getUserId()!,
-                participantUserIds: [cli.getUserId()!],
-                length: 3,
+                authorId: cli.getSafeUserId(),
+                participantUserIds: ["@bob:example.org"],
             });
-            root = result.rootEvent;
-            for (const [index, event] of result.events.entries())
-                event.event.content = { msgtype: "m.text", body: `Thread message ${index}` };
+            const mounted = await mountRoomView(undefined, undefined, true);
+            const layout = { name: "Room threads" };
+            expect(await screen.findByRole("region", layout)).toBeVisible();
+            act(() => defaultDispatcher.dispatch<ShowThreadPayload>({ action: Action.ShowThread, rootEvent }, true));
+            expect(await screen.findByRole("textbox", { name: "Send an unencrypted message…" })).toBeVisible();
+
+            await userEvent.click(screen.getByRole("button", { name: "Timeline", pressed: false }));
+            expect(screen.getByRole("button", { name: "Timeline", pressed: true })).toBeVisible();
+            expect(screen.getByTestId("timeline")).toBeVisible();
+            expect(screen.queryByRole("region", layout)).toBeNull();
+
+            mounted.unmount();
+            SettingsStore.reset();
+            const reloadedTimeline = await mountRoomView(undefined, undefined, true);
+            expect(screen.getByRole("button", { name: "Timeline", pressed: true })).toBeVisible();
+            expect(screen.getByTestId("timeline")).toBeVisible();
+
+            await userEvent.click(screen.getByRole("button", { name: "Threads", pressed: false }));
+            expect(screen.getByRole("button", { name: "Threads", pressed: true })).toBeVisible();
+            expect(await screen.findByRole("region", layout)).toBeVisible();
+            expect(screen.queryByTestId("timeline")).toBeNull();
+
+            reloadedTimeline.unmount();
+            SettingsStore.reset();
+            await mountRoomView(undefined, undefined, true);
+            expect(screen.getByRole("button", { name: "Threads", pressed: true })).toBeVisible();
+            expect(await screen.findByRole("region", layout)).toBeVisible();
         });
 
-        afterEach(() => {
-            vi.mocked(EventUtils.fetchInitialEvent).mockRestore?.();
+        it("returns a mounted Threads room to Timeline and restores its panel button when Labs is disabled", async () => {
+            await mountRoomView();
+            expect(await screen.findByRole("region", { name: "Room threads" })).toBeVisible();
+            expect(screen.getByRole("button", { name: /^Threads$/, pressed: true })).toBeVisible();
+            await act(() => SettingsStore.setValue("feature_threads_layout", null, SettingLevel.DEVICE, false));
+            expect(screen.getByTestId("timeline")).toBeVisible();
+            expect(screen.queryByRole("region", { name: "Room threads" })).toBeNull();
+            expect(screen.getByRole("button", { name: /^Threads$/ })).not.toHaveAttribute("aria-pressed");
+            await act(() => SettingsStore.setValue("feature_threads_layout", null, SettingLevel.DEVICE, true));
+            expect(await screen.findByRole("region", { name: "Room threads" })).toBeVisible();
         });
 
-        const expand = async (threadId = root.getId()!, eventId?: string): Promise<void> => {
-            await act(async () => {
-                await stores.roomViewStore.viewRoom({
+        it("keeps the member list open beside the Threads layout", async () => {
+            await mountRoomView();
+            act(() => stores.rightPanelStore.setCards([{ phase: RightPanelPhases.MemberList }], true, room.roomId));
+            expect(await screen.findByTestId("right-panel")).toBeVisible();
+            expect(stores.rightPanelStore.currentCardForRoom(room.roomId).phase).toBe(RightPanelPhases.MemberList);
+            expect(screen.getByRole("region", { name: "Room threads" })).toBeVisible();
+        });
+
+        it.each([false, true])(
+            "shows a posting notice and disables New thread (tombstoned: %s)",
+            async (tombstoned) => {
+                vi.spyOn(room, "maySendMessage").mockReturnValue(tombstoned);
+                if (tombstoned) {
+                    room.currentState.setStateEvents([
+                        mkEvent({
+                            event: true,
+                            room: room.roomId,
+                            user: cli.getSafeUserId(),
+                            skey: "",
+                            type: EventType.RoomTombstone,
+                            content: { replacement_room: "!new:example.org" },
+                        }),
+                    ]);
+                }
+                await mountRoomView();
+                expect(await screen.findByRole("button", { name: "New thread" })).toHaveAttribute(
+                    "aria-disabled",
+                    "true",
+                );
+                expect(
+                    screen.getByText(
+                        tombstoned
+                            ? "This room has been replaced and is no longer active."
+                            : "You do not have permission to post to this room",
+                    ),
+                ).toBeVisible();
+            },
+        );
+
+        it("keeps video rooms immersive with the default-on Threads flag", async () => {
+            await setupAsyncStoreWithClient(CallStore.instance, cli);
+            vi.spyOn(room, "isElementVideoRoom").mockReturnValue(true);
+            await SettingsStore.setValue("feature_video_rooms", null, SettingLevel.DEVICE, true);
+            const { container } = await mountRoomView();
+            expect(container.querySelector(".mx_MainSplit_call")).toBeVisible();
+            expect(screen.queryByRole("group", { name: "Room layout" })).toBeNull();
+        });
+
+        it("gives a call precedence over an already mounted Threads layout", async () => {
+            await setupAsyncStoreWithClient(CallStore.instance, cli);
+            const { container } = await mountRoomView();
+            expect(await screen.findByRole("region", { name: "Room threads" })).toBeVisible();
+            await act(() =>
+                stores.roomViewStore.viewRoom({
                     action: Action.ViewRoom,
                     room_id: room.roomId,
-                    full_page_thread_id: threadId,
-                    event_id: eventId,
-                    highlighted: Boolean(eventId),
-                    scroll_into_view: Boolean(eventId),
+                    view_call: true,
                     metricsTrigger: undefined,
-                });
-            });
-        };
-
-        it("should render the matching card exactly once in the room area and close through the panel", async () => {
-            const { container } = await mountRoomView();
-            act(() =>
-                stores.rightPanelStore.setCards(
-                    [
-                        { phase: RightPanelPhases.ThreadPanel },
-                        { phase: RightPanelPhases.ThreadView, state: { threadHeadEvent: root } },
-                    ],
-                    true,
-                    room.roomId,
-                ),
+                }),
             );
-            await expand();
-            expect(container.querySelectorAll(".mx_ThreadView")).toHaveLength(1);
-            expect(container.querySelector(".mx_MainSplit_thread .mx_ThreadView")).not.toBeNull();
-            expect(screen.queryByTestId("timeline")).toBeNull();
-            expect(screen.queryByTestId("right-panel")).toBeNull();
-            expect(container.querySelector(".mx_RoomView_immersive")).toBeNull();
-            expect(screen.getByRole("banner").querySelector(".mx_RoomHeader_infoWrapper")).toBeVisible();
-            const toggle = vi.spyOn(stores.rightPanelStore, "togglePanel");
-            fireEvent.click(screen.getByRole("button", { name: "Close" }));
-            expect(toggle).toHaveBeenCalledWith(room.roomId);
-            await waitFor(() => expect(stores.roomViewStore.getFullPageThreadId()).toBeNull());
-            expect(screen.getByTestId("timeline")).toBeVisible();
-            toggle.mockRestore();
+            expect(container.querySelector(".mx_MainSplit_call")).toBeVisible();
+            expect(screen.queryByRole("region", { name: "Room threads" })).toBeNull();
         });
 
-        it.each(["loaded", "unloaded"])(
-            "should restore an expanded URL when the room arrives after mount with its root %s",
-            async (rootState) => {
-                rooms.delete(room.roomId);
-                cli.getRoomSummary.mockReturnValue(new Promise(() => {}));
-                await expand();
-                const fetch = vi.spyOn(EventUtils, "fetchInitialEvent").mockResolvedValue(root);
-                const find = vi.spyOn(room, "findEventById");
-                if (rootState === "unloaded") find.mockReturnValue(undefined);
-                const { container } = await mountRoomView();
-                expect(fetch).not.toHaveBeenCalled();
-                expect(container.querySelector(".mx_ThreadView")).toBeNull();
-
-                await act(async () => {
-                    rooms.set(room.roomId, room);
-                    cli.emit(ClientEvent.Room, room);
-                });
-
-                expect(screen.getByRole("button", { name: "Collapse thread" })).toBeVisible();
-                expect(container.querySelector(".mx_MainSplit_thread .mx_ThreadView")).not.toBeNull();
-                expect(screen.queryByTestId("right-panel")).toBeNull();
-                expect(screen.queryByTestId("timeline")).toBeNull();
-                expect(stores.roomViewStore.getFullPageThreadId()).toBe(root.getId());
-                expect(fetch).toHaveBeenCalledTimes(rootState === "unloaded" ? 1 : 0);
-                find.mockRestore();
-            },
-        );
-
-        it.each(["loaded", "unloaded"])(
-            "should scroll a fresh root-only expanded URL to its %s root without highlighting it",
-            async (rootState) => {
-                await expand();
-                await act(flushPromises);
-                const fetch = vi.spyOn(EventUtils, "fetchInitialEvent").mockResolvedValue(root);
-                const find = vi.spyOn(room, "findEventById");
-                if (rootState === "unloaded") find.mockReturnValue(undefined);
-                const panelProps: React.ComponentProps<typeof TimelinePanel>[] = [];
-                const renderPanel = TimelinePanel.prototype.render;
-                const panelRender = vi.spyOn(TimelinePanel.prototype, "render").mockImplementation(function (
-                    this: TimelinePanel,
-                ) {
-                    panelProps.push(this.props);
-                    return renderPanel.call(this);
-                });
-                const refresh = vi.spyOn(TimelinePanel.prototype, "refreshTimeline");
-                try {
-                    await mountRoomView();
-                    const thread = room.getThread(root.getId()!)!;
-                    const panels = panelProps.filter((props) => props.timelineSet === thread.timelineSet);
-                    expect(panels.length).toBeGreaterThan(0);
-                    for (const props of panels) {
-                        expect(props.eventId).toBe(root.getId());
-                        expect(props.eventScrollIntoView).toBe(true);
-                        expect(props.highlightedEventId).toBeUndefined();
-                    }
-                    expect(refresh).toHaveBeenCalledWith(root.getId());
-                    expect(stores.roomViewStore.getInitialEventId()).toBeFalsy();
-                    expect(fetch).toHaveBeenCalledTimes(rootState === "unloaded" ? 1 : 0);
-                } finally {
-                    refresh.mockRestore();
-                    panelRender.mockRestore();
-                    find.mockRestore();
-                }
-            },
-        );
-
-        it("should use a loaded root without a server fetch", async () => {
-            await mountRoomView();
-            const fetch = vi.spyOn(EventUtils, "fetchInitialEvent");
-            await expand();
-            expect(fetch).not.toHaveBeenCalled();
-            expect(stores.rightPanelStore.currentCardForRoom(room.roomId).state?.threadHeadEvent).toBe(root);
-        });
-
-        it("should show a spinner while fetching and ignore unrelated panel updates until the card is shown", async () => {
+        it("gives maximised widgets precedence", async () => {
+            using maximised = vi.spyOn(stores.widgetLayoutStore, "hasMaximisedWidget").mockReturnValue(true);
             const { container } = await mountRoomView();
-            const deferred = Promise.withResolvers<MatrixEvent | null>();
-            const fetch = vi.spyOn(EventUtils, "fetchInitialEvent").mockReturnValue(deferred.promise);
-            const find = vi.spyOn(room, "findEventById").mockReturnValue(undefined);
-            await expand();
-            expect(container.querySelector(".mx_MainSplit_thread [data-testid=spinner]")).not.toBeNull();
-            expect(screen.queryByTestId("timeline")).toBeNull();
-            act(() => stores.rightPanelStore.setCard({ phase: RightPanelPhases.RoomSummary }, true, room.roomId));
-            await expand();
-            expect(stores.roomViewStore.getFullPageThreadId()).toBe(root.getId());
-            expect(fetch).toHaveBeenCalledTimes(1);
-            await act(async () => deferred.resolve(root));
-            expect(container.querySelector(".mx_MainSplit_thread .mx_ThreadView")).not.toBeNull();
-            find.mockRestore();
+            expect(container.querySelector(".mx_MainSplit_maximisedWidget")).toBeVisible();
+            expect(maximised).toHaveBeenCalledWith(room);
+            expect(screen.queryByRole("group", { name: "Room layout" })).toBeNull();
         });
 
-        it("should show a persistent fetch error without retrying and return to the room on demand", async () => {
-            await mountRoomView();
-            const fetch = vi.spyOn(EventUtils, "fetchInitialEvent").mockResolvedValue(null);
-            await expand("$missing");
-            expect(screen.getByText("Couldn't load this thread.")).toBeVisible();
-            await expand("$missing");
-            expect(fetch).toHaveBeenCalledTimes(1);
-            fireEvent.click(screen.getByRole("button", { name: "Back to room" }));
-            await waitFor(() => expect(stores.roomViewStore.getFullPageThreadId()).toBeNull());
-            expect(screen.getByTestId("timeline")).toBeVisible();
-        });
-
-        it("should show a persistent error when a fetched reply's root fails and recover through Back to room", async () => {
-            await mountRoomView();
-            const reply = new MatrixEvent({
-                event_id: "$unloaded-reply",
-                room_id: room.roomId,
-                type: EventType.RoomMessage,
-                sender: cli.getUserId()!,
-                content: {
-                    "msgtype": "m.text",
-                    "body": "Unloaded reply",
-                    "m.relates_to": { rel_type: "m.thread", event_id: "$unloaded-root" },
-                },
-            });
-            cli.fetchRoomEvent.mockResolvedValueOnce(reply.event as IEvent).mockRejectedValue(new Error("Forbidden"));
-            await expand("$unloaded-root", reply.getId());
-            expect(screen.getByText("Couldn't load this thread.")).toBeVisible();
-            expect(cli.fetchRoomEvent.mock.calls).toEqual([
-                [room.roomId, reply.getId()],
-                [room.roomId, "$unloaded-root"],
-            ]);
-            await act(async () => stores.roomViewStore.emit(UPDATE_EVENT));
-            await expand("$unloaded-root", reply.getId());
-            expect(screen.getByText("Couldn't load this thread.")).toBeVisible();
-            expect(cli.fetchRoomEvent).toHaveBeenCalledTimes(2);
-            fireEvent.click(screen.getByRole("button", { name: "Back to room" }));
-            await waitFor(() => expect(stores.roomViewStore.getFullPageThreadId()).toBeNull());
-            expect(stores.roomViewStore.getInitialEventId()).toBeNull();
-            expect(screen.getByTestId("timeline")).toBeVisible();
-        });
-
-        it.each(["collapse", "unmount", "same-thread-return"])(
-            "should ignore a reply's rejected root fetch after %s",
-            async (destination) => {
-                const { unmount } = await mountRoomView();
-                const rootFetch = Promise.withResolvers<IEvent>();
-                const reply: IEvent = {
-                    origin_server_ts: 1,
-                    unsigned: {},
-                    event_id: "$unloaded-reply",
-                    room_id: room.roomId,
-                    type: EventType.RoomMessage,
-                    sender: cli.getUserId()!,
-                    content: {
-                        "msgtype": "m.text",
-                        "body": "Unloaded reply",
-                        "m.relates_to": { rel_type: "m.thread", event_id: "$unloaded-root" },
+        it("shows in-room search results instead of the mounted Threads layout", async () => {
+            const ref = createRef<RoomView>();
+            await mountRoomView(ref);
+            expect(await screen.findByRole("region", { name: "Room threads" })).toBeVisible();
+            act(() =>
+                ref.current!.setState({
+                    search: {
+                        roomId: room.roomId,
+                        searchId: 1,
+                        term: "search term",
+                        scope: SearchScope.Room,
+                        promise: Promise.resolve({ results: [], highlights: [], count: 0 }),
+                        inProgress: false,
                     },
-                };
-                cli.fetchRoomEvent.mockResolvedValueOnce(reply).mockReturnValueOnce(rootFetch.promise);
-                await expand("$unloaded-root", reply.event_id);
-                expect(cli.fetchRoomEvent).toHaveBeenCalledTimes(2);
-                await act(async () => stores.roomViewStore.emit(UPDATE_EVENT));
-                expect(cli.fetchRoomEvent).toHaveBeenCalledTimes(2);
-                if (destination === "unmount") unmount();
-                else {
-                    await act(() =>
-                        stores.roomViewStore.viewRoom({
-                            action: Action.ViewRoom,
-                            room_id: room.roomId,
-                            metricsTrigger: undefined,
-                        }),
-                    );
-                    if (destination === "same-thread-return") {
-                        cli.fetchRoomEvent.mockReturnValue(new Promise(() => {}));
-                        await expand("$unloaded-root", reply.event_id);
-                    }
-                }
-                await act(async () => rootFetch.reject(new Error("Forbidden")));
-                expect(screen.queryByText("Couldn't load this thread.")).toBeNull();
-                if (destination === "collapse") expect(screen.getByTestId("timeline")).toBeVisible();
-            },
-        );
+                }),
+            );
+            expect(await screen.findByRole("heading", { name: "No results" })).toBeVisible();
+            expect(screen.queryByRole("region", { name: "Room threads" })).toBeNull();
+        });
 
-        it.each(["expanded thread", "ordinary permalink"])(
-            "should preserve an incoming unloaded reply after the old expanded view unmounts for an %s",
-            async (destination) => {
-                const next = mkThread({
-                    room,
-                    client: cli,
-                    authorId: cli.getUserId()!,
-                    participantUserIds: [cli.getUserId()!],
-                    length: 2,
+        it("does not render the Threads layout for a Space", async () => {
+            vi.spyOn(room, "isSpaceRoom").mockReturnValue(true);
+            await mountRoomView();
+            expect(screen.queryByRole("region", { name: "Room threads" })).toBeNull();
+            expect(screen.queryByTestId("timeline")).toBeNull();
+        });
+
+        it("does not replace a forced timeline", async () => {
+            await mountRoomView(undefined, { forceTimeline: true });
+            expect(screen.getByTestId("timeline")).toBeVisible();
+            expect(screen.queryByRole("group", { name: "Room layout" })).toBeNull();
+        });
+
+        it.each([RightPanelPhases.ThreadPanel, RightPanelPhases.ThreadView])(
+            "does not show a persisted %s card",
+            async (phase) => {
+                await mountRoomView();
+                const threadHeadEvent = mkMessage({
+                    event: true,
+                    room: room.roomId,
+                    user: "@alice:example.org",
+                    msg: "Root",
                 });
-                const outgoing = room.getThread(root.getId()!)!.events.find((event) => !event.isThreadRoot)!;
-                const incoming = next.events.find((event) => !event.isThreadRoot)!;
-                const { container } = await mountRoomView();
-                await expand(root.getId()!, outgoing.getId());
-                const oldView = container.querySelector(".mx_MainSplit_thread .mx_ThreadView");
-                expect(oldView).not.toBeNull();
-                const findEvent = room.findEventById.bind(room);
-                const find = vi
-                    .spyOn(room, "findEventById")
-                    .mockImplementation((id) => (id === incoming.getId() ? undefined : findEvent(id)));
-                const deferred = Promise.withResolvers<MatrixEvent | null>();
-                vi.spyOn(EventUtils, "fetchInitialEvent").mockReturnValue(deferred.promise);
-                const dispatch = vi.spyOn(defaultDispatcher, "dispatch");
-                await act(() =>
-                    stores.roomViewStore.viewRoom({
-                        action: Action.ViewRoom,
-                        room_id: room.roomId,
-                        full_page_thread_id: destination === "expanded thread" ? next.rootEvent.getId() : undefined,
-                        event_id: incoming.getId(),
-                        highlighted: true,
-                        scroll_into_view: true,
-                        metricsTrigger: undefined,
-                    }),
-                );
-                expect(oldView).not.toBeInTheDocument();
-                expect(stores.roomViewStore.getInitialEventId()).toBe(incoming.getId());
-                expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ action: Action.ViewRoom }));
-                await act(async () => deferred.resolve(incoming));
-                expect(stores.roomViewStore.getInitialEventId()).toBe(incoming.getId());
-                expect(stores.roomViewStore.getFullPageThreadId()).toBe(
-                    destination === "expanded thread" ? next.rootEvent.getId() : null,
-                );
-                if (destination === "expanded thread") {
-                    expect(stores.rightPanelStore.currentCardForRoom(room.roomId).state?.initialEvent).toBe(incoming);
-                } else {
-                    expect(dispatch).toHaveBeenCalledWith(
-                        expect.objectContaining({ action: Action.ShowThread, initialEvent: incoming }),
-                    );
-                }
-                for (const [payload] of dispatch.mock.calls) {
-                    if (payload.action === Action.ViewRoom)
-                        expect((payload as ViewRoomPayload).event_id).toBe(incoming.getId());
-                }
-                dispatch.mockRestore();
-                find.mockRestore();
-            },
-        );
-
-        it.each(["collapse", "unmount", "same-thread-return"])(
-            "should drop stale root fetches after %s",
-            async (destination) => {
-                const { unmount } = await mountRoomView();
-                const first = Promise.withResolvers<MatrixEvent | null>();
-                const second = Promise.withResolvers<MatrixEvent | null>();
-                vi.spyOn(EventUtils, "fetchInitialEvent")
-                    .mockReturnValueOnce(first.promise)
-                    .mockReturnValue(second.promise);
-                const cards = vi.spyOn(stores.rightPanelStore, "setCards");
-                await expand("$missing");
-                if (destination === "unmount") unmount();
-                else
-                    await act(() =>
-                        stores.roomViewStore.viewRoom({
-                            action: Action.ViewRoom,
-                            room_id: room.roomId,
-                            metricsTrigger: undefined,
-                        }),
-                    );
-                if (destination === "same-thread-return") await expand("$missing");
-                await act(async () => first.resolve(root));
-                expect(cards).not.toHaveBeenCalled();
-                expect(screen.queryByText("Couldn't load this thread.")).toBeNull();
-                await act(async () => second.resolve(null));
-                cards.mockRestore();
-            },
-        );
-
-        it.each(
-            [RightPanelPhases.RoomSummary, RightPanelPhases.MemberList, RightPanelPhases.ThreadPanel].flatMap((phase) =>
-                ["root", "reply"].map((target) => ({ phase, target })),
-            ),
-        )(
-            "should collapse when the displayed card changes to $phase after a $target link",
-            async ({ phase, target }) => {
-                const { container } = await mountRoomView();
-                const reply = room.getThread(root.getId()!)!.events.find((event) => !event.isThreadRoot)!;
-                await expand(root.getId()!, target === "reply" ? reply.getId() : undefined);
-                act(() => stores.rightPanelStore.setCard({ phase }, true, room.roomId));
-                await waitFor(() => expect(stores.roomViewStore.getFullPageThreadId()).toBeNull());
-                expect(screen.getByTestId("timeline")).toBeVisible();
-                expect(screen.getByTestId("right-panel")).toBeVisible();
-                expect(container.querySelector(".mx_ThreadView")).toBeNull();
+                act(() => stores.rightPanelStore.setCards([{ phase, state: { threadHeadEvent } }], true, room.roomId));
                 expect(stores.rightPanelStore.currentCardForRoom(room.roomId).phase).toBe(phase);
+                expect(stores.rightPanelStore.isOpenForRoom(room.roomId)).toBe(true);
+                expect(screen.queryByTestId("right-panel")).toBeNull();
+                act(() =>
+                    stores.rightPanelStore.setCards([{ phase: RightPanelPhases.RoomSummary }], true, room.roomId),
+                );
+                expect(await screen.findByTestId("right-panel")).toBeVisible();
             },
         );
-
-        it("should route a linked reply into the expanded card and update an already displayed reply", async () => {
-            const thread = room.getThread(root.getId()!)!;
-            const replies = thread.events.filter((event) => !event.isThreadRoot);
-            const first = replies[0];
-            const next = replies[1];
-            expect(next).toBeDefined();
-            await mountRoomView();
-            const dispatch = vi.spyOn(defaultDispatcher, "dispatch");
-            await expand(root.getId()!, first.getId());
-            expect(stores.rightPanelStore.currentCardForRoom(room.roomId).state).toMatchObject({
-                initialEvent: first,
-                isInitialEventHighlighted: true,
-            });
-            await expand(root.getId()!, next.getId());
-            expect(stores.rightPanelStore.currentCardForRoom(room.roomId).state?.initialEvent).toBe(next);
-            expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ action: Action.ShowThread }));
-            dispatch.mockRestore();
-        });
-
-        it("should route an unloaded reply into an already expanded thread", async () => {
-            const reply = room.getThread(root.getId()!)!.events.find((event) => !event.isThreadRoot)!;
-            reply.event.content!["m.relates_to"] = { rel_type: "m.thread", event_id: root.getId()! };
-            await mountRoomView();
-            await expand();
-            const findEvent = room.findEventById.bind(room);
-            const find = vi
-                .spyOn(room, "findEventById")
-                .mockImplementation((id) => (id === reply.getId() ? undefined : findEvent(id)));
-            cli.fetchRoomEvent.mockResolvedValue(reply.event);
-            const panelProps: React.ComponentProps<typeof TimelinePanel>[] = [];
-            const renderPanel = TimelinePanel.prototype.render;
-            const panelRender = vi.spyOn(TimelinePanel.prototype, "render").mockImplementation(function (
-                this: TimelinePanel,
-            ) {
-                panelProps.push(this.props);
-                return renderPanel.call(this);
-            });
-            try {
-                await expand(root.getId()!, reply.getId());
-
-                await waitFor(() =>
-                    expect(stores.rightPanelStore.currentCardForRoom(room.roomId).state).toMatchObject({
-                        initialEvent: expect.objectContaining({ event: reply.event }),
-                        isInitialEventHighlighted: true,
-                    }),
-                );
-                expect(panelProps).toContainEqual(
-                    expect.objectContaining({
-                        timelineSet: room.getThread(root.getId()!)!.timelineSet,
-                        eventId: reply.getId(),
-                        eventScrollIntoView: true,
-                        highlightedEventId: reply.getId(),
-                    }),
-                );
-            } finally {
-                panelRender.mockRestore();
-                find.mockRestore();
-            }
-        });
-
-        it("should show the load error for a redacted root", async () => {
-            await mountRoomView();
-            vi.spyOn(root, "isRedacted").mockReturnValue(true);
-            await expand();
-            expect(await screen.findByText("Couldn't load this thread.")).toBeVisible();
-            expect(screen.queryByRole("button", { name: "Collapse thread" })).toBeNull();
-        });
-
-        it("should keep video rooms in the call split", async () => {
-            const ref = createRef<RoomView>();
-            room.isElementVideoRoom = () => true;
-            await SettingsStore.setValue("feature_video_rooms", null, SettingLevel.DEVICE, true);
-            await mountRoomView(ref);
-            await expand();
-            expect(ref.current!.state.mainSplitContentType).toBe(MainSplitContentType.Call);
-            expect(screen.queryByRole("button", { name: "Expand thread" })).toBeNull();
-        });
-
-        it("should give calls precedence over an expanded thread", async () => {
-            const ref = createRef<RoomView>();
-            await mountRoomView(ref);
-            const call = vi.spyOn(stores.roomViewStore, "isViewingCall").mockReturnValue(true);
-            await expand();
-            expect(ref.current!.state.mainSplitContentType).toBe(MainSplitContentType.Call);
-            expect(screen.queryByRole("button", { name: "Collapse thread" })).toBeNull();
-            call.mockRestore();
-        });
     });
 
     it("gets a room view store from MultiRoomViewStore when given a room ID", async () => {
@@ -856,7 +655,10 @@ describe("RoomView", () => {
         });
 
         it("renders an invite room", async () => {
+            localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+            SettingsStore.reset();
             const { asFragment } = await mountRoomView();
+            expect(screen.queryByRole("group", { name: "Room layout" })).toBeNull();
             expect(asFragment()).toMatchSnapshot();
         });
 
@@ -1193,7 +995,10 @@ describe("RoomView", () => {
         });
 
         it("should remove the room from the store on unmount", async () => {
+            localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+            SettingsStore.reset();
             const { unmount } = await renderRoomView();
+            expect(screen.queryByRole("group", { name: "Room layout" })).toBeNull();
             unmount();
             expect(cli.store.removeRoom).toHaveBeenCalledWith(room.roomId);
         });
@@ -1316,6 +1121,8 @@ describe("RoomView", () => {
         });
 
         it("peeks into a world readable room", async () => {
+            localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+            SettingsStore.reset();
             cli.getRoomSummary.mockResolvedValue({
                 room_id: room.roomId,
                 world_readable: true,
@@ -1328,6 +1135,7 @@ describe("RoomView", () => {
 
             expect(cli.peekInRoom).toHaveBeenCalledWith(room.roomId);
             expect(instance.state.room).toBe(room);
+            expect(screen.queryByRole("region", { name: "Room threads" })).toBeNull();
             expect(instance.state.isPeeking).toBe(true);
             expect(instance.state.peekAndSummaryLoading).toBe(false);
         });
