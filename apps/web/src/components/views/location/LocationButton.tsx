@@ -21,9 +21,10 @@ export interface IProps {
     sender: RoomMember;
     menuPosition?: MenuProps;
     relation?: IEventRelation;
+    onMessageSent?: (eventId: string) => void;
 }
 
-const LocationButton: React.FC<IProps> = ({ roomId, sender, menuPosition, relation }) => {
+const LocationButton: React.FC<IProps> = ({ roomId, sender, menuPosition, relation, onMessageSent }) => {
     const overflowMenuCloser = useContext(OverflowMenuContext);
     const [menuDisplayed, button, openMenu, closeMenu] = useContextMenu();
 
@@ -44,6 +45,7 @@ const LocationButton: React.FC<IProps> = ({ roomId, sender, menuPosition, relati
                 roomId={roomId}
                 openMenu={openMenu}
                 relation={relation}
+                onMessageSent={onMessageSent}
             />
         );
     }

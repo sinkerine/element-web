@@ -21,10 +21,17 @@ import VerifiedIcon from "@vector-im/compound-design-tokens/assets/web/icons/ver
 import ErrorIcon from "@vector-im/compound-design-tokens/assets/web/icons/error-solid";
 import PublicIcon from "@vector-im/compound-design-tokens/assets/web/icons/public";
 import { HistoryVisibility, JoinRule, type Room } from "matrix-js-sdk/src/matrix";
-import { Flex, Box, StatusTextView } from "@element-hq/web-shared-components";
+import { Flex, Box, StatusTextView, RoomModeSwitchView } from "@element-hq/web-shared-components";
 import { CallType } from "matrix-js-sdk/src/webrtc/call";
 import { HistoryIcon, UserProfileSolidIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 
+import { useRoomViewMode } from "../../../../hooks/room/useRoomViewMode";
+import { RoomViewMode } from "../../../../settings/enums/RoomViewMode";
+import {
+    isChatMainSplitContentType,
+    isRoomEligibleForThreadsLayout,
+    setRoomViewMode,
+} from "../../../../utils/roomThreadsLayout";
 import { useRoomName } from "../../../../hooks/useRoomName.ts";
 import { RightPanelPhases } from "../../../../stores/right-panel/RightPanelStorePhases.ts";
 import { useRoomMemberCount, useRoomMembers } from "../../../../hooks/useRoomMembers.ts";
@@ -326,19 +333,21 @@ function RoomHeaderButtons({ room, extraButtons }: { room: Room; extraButtons?: 
 
             {showChatButton && <VideoRoomChatButton room={room} />}
 
-            <Tooltip label={_t("common|threads")}>
-                <IconButton
-                    indicator={notificationLevelToIndicator(threadNotifications)}
-                    onClick={(evt) => {
-                        evt.stopPropagation();
-                        sdkContext.rightPanelStore.showOrHidePhase(RightPanelPhases.ThreadPanel);
-                        PosthogTrackers.trackInteraction("WebRoomHeaderButtonsThreadsButton", evt);
-                    }}
-                    aria-label={_t("common|threads")}
-                >
-                    <ToggleableIcon Icon={ThreadsIcon} phase={RightPanelPhases.ThreadPanel} />
-                </IconButton>
-            </Tooltip>
+            {roomContext.mainSplitContentType !== MainSplitContentType.ThreadsLayout && (
+                <Tooltip label={_t("common|threads")}>
+                    <IconButton
+                        indicator={notificationLevelToIndicator(threadNotifications)}
+                        onClick={(evt) => {
+                            evt.stopPropagation();
+                            sdkContext.rightPanelStore.showOrHidePhase(RightPanelPhases.ThreadPanel);
+                            PosthogTrackers.trackInteraction("WebRoomHeaderButtonsThreadsButton", evt);
+                        }}
+                        aria-label={_t("common|threads")}
+                    >
+                        <ToggleableIcon Icon={ThreadsIcon} phase={RightPanelPhases.ThreadPanel} />
+                    </IconButton>
+                </Tooltip>
+            )}
             {notificationsEnabled && (
                 <Tooltip label={_t("notifications|enable_prompt_toast_title")}>
                     <IconButton
@@ -423,16 +432,36 @@ function historyVisibilityIcon(historyVisibility: HistoryVisibility): JSX.Elemen
     }
 }
 
+function StandaloneRoomModeSwitch({ roomId }: { roomId: string }): JSX.Element | null {
+    const { featureEnabled, mode } = useRoomViewMode(roomId);
+    return featureEnabled ? <RoomHeaderModeSwitch roomId={roomId} mode={mode} /> : null;
+}
+
+function RoomHeaderModeSwitch({ roomId, mode }: { roomId: string; mode: RoomViewMode }): JSX.Element {
+    return (
+        <RoomModeSwitchView
+            mode={mode}
+            onChange={(next) =>
+                void setRoomViewMode(roomId, next === "threads" ? RoomViewMode.Threads : RoomViewMode.Timeline)
+            }
+        />
+    );
+}
+
 export default function RoomHeader({
     room,
     extraButtons,
     oobData,
+    roomViewMode,
 }: {
     room: Room | LocalRoom;
     // Extra buttons added by a new element web module API module
     extraButtons?: JSX.Element;
     oobData?: IOOBData;
+    // When the body owns the room mode, null means the switch is unavailable.
+    roomViewMode?: RoomViewMode | null;
 }): JSX.Element {
+    const { mainSplitContentType } = useScopedRoomContext("mainSplitContentType");
     const sdkContext = useContext(SDKContext);
     const roomName = useRoomName(room);
     const joinRule = useRoomState(room, (state) => state.getJoinRule());
@@ -531,6 +560,13 @@ export default function RoomHeader({
                         </Text>
                     </Box>
                 </button>
+                {isChatMainSplitContentType(mainSplitContentType) &&
+                    isRoomEligibleForThreadsLayout(room) &&
+                    (roomViewMode === undefined ? (
+                        <StandaloneRoomModeSwitch roomId={room.roomId} />
+                    ) : roomViewMode !== null ? (
+                        <RoomHeaderModeSwitch roomId={room.roomId} mode={roomViewMode} />
+                    ) : null)}
                 {/* If the room is local-only then we don't want to show any additional buttons, as it won't work */}
                 {room instanceof LocalRoom === false && <RoomHeaderButtons room={room} extraButtons={extraButtons} />}
             </Flex>

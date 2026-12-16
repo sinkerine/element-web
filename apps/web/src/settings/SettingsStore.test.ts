@@ -98,6 +98,39 @@ describe("SettingsStore", () => {
         });
     });
 
+    describe("feature_threads_layout", () => {
+        beforeEach(() => {
+            localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+        });
+
+        afterEach(() => {
+            localStorage.removeItem("mx_labs_feature_feature_threads_layout");
+        });
+
+        it("should enable Threads layout by default without a device setting", () => {
+            expect(SettingsStore.getDefaultValue("feature_threads_layout")).toBe(true);
+            expect(
+                SettingsStore.getValueAt(SettingLevel.DEVICE, "feature_threads_layout", null, true, true),
+            ).toBeNull();
+            expect(SettingsStore.getValue("feature_threads_layout")).toBe(true);
+        });
+
+        it("should allow deployments to disable Threads layout", async () => {
+            SdkConfig.put({ features: { feature_threads_layout: false } });
+            expect(SettingsStore.getValue("feature_threads_layout")).toBe(false);
+
+            await SettingsStore.setValue("feature_threads_layout", null, SettingLevel.DEVICE, true);
+
+            expect(SettingsStore.getValue("feature_threads_layout")).toBe(false);
+        });
+
+        it("should allow devices to disable Threads layout", async () => {
+            await SettingsStore.setValue("feature_threads_layout", null, SettingLevel.DEVICE, false);
+
+            expect(SettingsStore.getValue("feature_threads_layout")).toBe(false);
+        });
+    });
+
     describe("getValueAt", () => {
         TEST_DATA.forEach((d) => {
             it(`should return the value "${d.level}"."${d.name}"`, () => {

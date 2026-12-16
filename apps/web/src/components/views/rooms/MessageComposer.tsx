@@ -96,6 +96,8 @@ interface IProps extends MatrixClientProps {
     relation?: IEventRelation;
     e2eStatus?: E2EStatus;
     compact?: boolean;
+    placeholder?: string;
+    onMessageSent?: (eventId: string) => void;
     urlPreviewVm: MessageComposerUrlPreviewViewModel;
 }
 
@@ -371,6 +373,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
     };
 
     private renderPlaceholderText = (): string => {
+        if (this.props.placeholder !== undefined) return this.props.placeholder;
         if (this.props.replyToEvent) {
             const replyingToThread = this.props.relation?.rel_type === THREAD_RELATION_TYPE.name;
             if (replyingToThread && this.props.e2eStatus) {
@@ -423,13 +426,14 @@ export class MessageComposer extends React.Component<IProps, IState> {
                 action: Action.ClearAndFocusSendMessageComposer,
                 timelineRenderingType: this.context.timelineRenderingType,
             });
-            await sendMessage(composerContent, this.state.isRichTextEnabled, {
+            const response = await sendMessage(composerContent, this.state.isRichTextEnabled, {
                 mxClient: this.props.mxClient,
                 roomContext: this.context,
                 relation,
                 replyToEvent,
                 urlPreviewSnapshot,
             });
+            if (response) this.props.onMessageSent?.(response.event_id);
         }
     };
 
@@ -614,6 +618,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
                         ref={this.messageComposerInput}
                         key="controls_input"
                         room={this.props.room}
+                        onMessageSent={this.props.onMessageSent}
                         placeholder={this.renderPlaceholderText()}
                         relation={this.props.relation}
                         replyToEvent={this.props.replyToEvent}
@@ -637,6 +642,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
                         room={this.props.room}
                         relation={this.props.relation}
                         replyToEvent={this.props.replyToEvent}
+                        onMessageSent={this.props.onMessageSent}
                     />
                 </Tooltip>,
             );
@@ -690,6 +696,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
                 isStickerPickerOpen={this.state.isStickerPickerOpen}
                 setStickerPickerOpen={this.setStickerPickerOpen}
                 menuPosition={menuPosition}
+                onMessageSent={this.props.onMessageSent}
                 key="stickers"
             />,
         );
@@ -725,6 +732,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
                                     isStickerPickerOpen={this.state.isStickerPickerOpen}
                                     menuPosition={menuPosition}
                                     relation={this.props.relation}
+                                    onMessageSent={this.props.onMessageSent}
                                     onRecordStartEndClick={this.onRecordStartEndClick}
                                     setStickerPickerOpen={this.setStickerPickerOpen}
                                     showLocationButton={

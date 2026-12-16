@@ -137,6 +137,7 @@ interface ISendMessageComposerProps extends MatrixClientProps {
     room: Room;
     uploadVm: RoomUploadViewModel;
     placeholder?: string;
+    onMessageSent?: (eventId: string) => void;
     relation?: IEventRelation;
     replyToEvent?: MatrixEvent;
     disabled?: boolean;
@@ -536,10 +537,18 @@ export class SendMessageComposer extends React.Component<ISendMessageComposerPro
                     }
                 }
             });
-            if (SettingsStore.getValue("Performance.addSendMessageTimingMetadata")) {
-                void prom.then((resp) => {
-                    sendRoundTripMetric(this.props.mxClient, roomId, resp.event_id);
-                });
+            const onMessageSent = this.props.onMessageSent;
+            const measureSend = SettingsStore.getValue("Performance.addSendMessageTimingMetadata");
+            if (onMessageSent || measureSend) {
+                void prom.then(
+                    (resp) => {
+                        if (measureSend) sendRoundTripMetric(this.props.mxClient, roomId, resp.event_id);
+                        onMessageSent?.(resp.event_id);
+                    },
+                    () => {
+                        // The SDK's local echo and retry UI already handle send failures.
+                    },
+                );
             }
         } else {
             clearComposerAndPushHistory();

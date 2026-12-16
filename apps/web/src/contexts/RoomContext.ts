@@ -28,8 +28,8 @@ export enum MainSplitContentType {
     Timeline,
     MaximisedWidget,
     Call,
-    /** The right panel's thread card over the whole room area. */
-    Thread,
+    /** A room's thread rail and selected thread or new-thread composer. */
+    ThreadsLayout,
 }
 
 export interface RoomContextType extends IRoomState {

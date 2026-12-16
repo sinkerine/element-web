@@ -19,7 +19,6 @@ import React, {
     useEffect,
 } from "react";
 import classNames from "classnames";
-import { Button, Text } from "@vector-im/compound-web";
 import {
     type IRecommendedVersion,
     NotificationCountType,
@@ -65,10 +64,6 @@ import defaultDispatcher from "../../dispatcher/dispatcher";
 import * as Rooms from "../../Rooms";
 import MainSplit from "./MainSplit";
 import RightPanel from "./RightPanel";
-import ThreadView from "./ThreadView";
-import Spinner from "../views/elements/Spinner";
-import { getFullPageThreadCard } from "../../utils/fullPageThread";
-import { type IRightPanelCard } from "../../stores/right-panel/RightPanelStoreIPanelState";
 import RoomScrollStateStore, { type ScrollState } from "../../stores/RoomScrollStateStore";
 import WidgetEchoStore from "../../stores/WidgetEchoStore";
 import SettingsStore from "../../settings/SettingsStore";
@@ -124,6 +119,14 @@ import NewRoomIntro from "../views/rooms/NewRoomIntro";
 import { isLocalRoom } from "../../utils/localRoom/isLocalRoom";
 import { type ShowThreadPayload } from "../../dispatcher/payloads/ShowThreadPayload";
 import { LargeLoader } from "./LargeLoader";
+import { RoomThreadsLayoutPane } from "./RoomThreadsLayoutPane";
+import { RoomViewMode } from "../../settings/enums/RoomViewMode";
+import {
+    getEffectiveRoomViewMode,
+    isChatMainSplitContentType,
+    isRoomEligibleForThreadsLayout,
+    isThreadsLayoutFeatureEnabled,
+} from "../../utils/roomThreadsLayout";
 import { isVideoRoom } from "../../utils/video-rooms";
 import { SDKContext } from "../../contexts/SDKContext";
 import { RoomSearchView } from "./RoomSearchView";
@@ -242,6 +245,7 @@ export interface IRoomState {
     showApps: boolean;
     isPeeking: boolean;
     showRightPanel: boolean;
+    rightPanelPhase?: RightPanelPhases | null;
     // error object, as from the matrix client/server API
     // If we failed to load information about the room,
     // store the error here.
@@ -282,9 +286,7 @@ export interface IRoomState {
     hasPinnedWidgets?: boolean;
     mainSplitContentType: MainSplitContentType;
     /** The expanded thread's root could not be loaded. */
-    fullPageThreadError?: boolean;
     /** A snapshot makes card changes visible to shouldComponentUpdate, even when the split mode is unchanged. */
-    fullPageThreadCard?: IRightPanelCard | null;
     // whether or not a spaces context switch brought us here,
     // if it did we don't want the room to be marked as read as soon as it is loaded.
     wasContextSwitch?: boolean;
@@ -438,15 +440,9 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
     private readonly askToJoinEnabled: boolean;
     private dispatcherRef?: string;
     private settingWatchers: string[] = [];
+    private roomModeWatcher?: string;
+    private watchedRoomId?: string;
 
-    /** Whether a matching card has been shown since fullPageThreadId last changed. */
-    private fullPageThreadCardSeen = false;
-    /** fullPageThreadId seen at the last store update. */
-    private lastFullPageThreadId: string | null = null;
-    /** One root fetch per expanded destination; a new destination invalidates older requests. */
-    private fullPageThreadRequest?: { threadId: string };
-    /** Reply resolution can fetch its root too; keep failures and stale results scoped to that destination. */
-    private fullPageInitialEventRequest?: { eventId: string; status: "pending" | "resolved" | "failed" };
     private unmounted = false;
     private permalinkCreators: Record<string, RoomPermalinkCreator> = {};
 
@@ -626,18 +622,33 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         });
     };
 
-    private getMainSplitContentType = (room: Room): MainSplitContentType => {
+    private getMainSplitContentType = (
+        room: Room,
+        mode = getEffectiveRoomViewMode(room.roomId),
+    ): MainSplitContentType => {
         if (this.roomViewStore.isViewingCall() || isVideoRoom(room)) {
             return MainSplitContentType.Call;
-        }
-        if (this.roomViewStore.getFullPageThreadId() !== null) {
-            return MainSplitContentType.Thread;
         }
         if (this.context.widgetLayoutStore.hasMaximisedWidget(room)) {
             return MainSplitContentType.MaximisedWidget;
         }
+        if (
+            !this.props.forceTimeline &&
+            !this.state.isPeeking &&
+            isRoomEligibleForThreadsLayout(room) &&
+            mode === RoomViewMode.Threads
+        ) {
+            return MainSplitContentType.ThreadsLayout;
+        }
         return MainSplitContentType.Timeline;
     };
+
+    private updateMainSplitContentType = (): void => {
+        const { room } = this.state;
+        if (room) this.setState({ mainSplitContentType: this.getMainSplitContentType(room) });
+    };
+
+    private onRoomViewModeChanged = (): void => this.forceUpdate();
 
     private onRoomViewStoreUpdate = async (initial?: boolean): Promise<void> => {
         if (this.unmounted) {
@@ -658,19 +669,6 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             // that if the current room ID has changed from what we thought
             // it was, it means we're about to be unmounted.
             return;
-        }
-        const fullPageThreadId = this.roomViewStore.getFullPageThreadId();
-        if (fullPageThreadId !== this.lastFullPageThreadId) {
-            this.lastFullPageThreadId = fullPageThreadId;
-            this.fullPageThreadCardSeen = false;
-            this.fullPageThreadRequest = undefined;
-            this.fullPageInitialEventRequest = undefined;
-            const room = this.context.client?.getRoom(this.roomViewStore.getRoomId() ?? undefined);
-            this.setState({
-                fullPageThreadError: false,
-                fullPageThreadCard: this.getFullPageThreadCardSnapshot(),
-                mainSplitContentType: room ? this.getMainSplitContentType(room) : this.state.mainSplitContentType,
-            });
         }
         const roomViewStore = this.roomViewStore;
         const roomId = roomViewStore.getRoomId() ?? null;
@@ -701,11 +699,13 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             mainSplitContentType: room ? this.getMainSplitContentType(room) : undefined,
             initialEventId: undefined, // default to clearing this, will get set later in the method if needed
             showRightPanel: roomId ? this.context.rightPanelStore.isOpenForRoom(roomId) : false,
+            rightPanelPhase: roomId ? this.context.rightPanelStore.currentCardForRoom(roomId).phase : null,
             promptAskToJoin: promptAskToJoin,
         };
 
         if (
-            newState.mainSplitContentType === MainSplitContentType.Timeline &&
+            newState.mainSplitContentType !== undefined &&
+            isChatMainSplitContentType(newState.mainSplitContentType) &&
             this.context.rightPanelStore.isOpen &&
             this.context.rightPanelStore.currentCard.phase === RightPanelPhases.Timeline &&
             this.context.rightPanelStore.roomPhaseHistory.some((card) => card.phase === RightPanelPhases.Timeline)
@@ -716,14 +716,9 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             newState.showRightPanel = false;
         }
 
+        let showThread: ShowThreadPayload | undefined;
         const initialEventId = this.roomViewStore.getInitialEventId() ?? this.state.initialEventId;
-        if (this.fullPageInitialEventRequest?.eventId !== initialEventId) {
-            this.fullPageInitialEventRequest = undefined;
-        }
-        if (
-            initialEventId &&
-            (!this.fullPageInitialEventRequest || this.fullPageInitialEventRequest.status === "resolved")
-        ) {
+        if (initialEventId) {
             let initialEvent = room?.findEventById(initialEventId);
             // The event does not exist in the current sync data
             // We need to fetch it to know whether to route this request
@@ -734,26 +729,13 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             // The rest will be lost for now, until the aggregation API on the server
             // becomes available to fetch a whole thread
             if (!initialEvent && this.context.client && roomId) {
-                const request: typeof this.fullPageInitialEventRequest = fullPageThreadId
-                    ? (this.fullPageInitialEventRequest = { eventId: initialEventId, status: "pending" })
-                    : undefined;
-                try {
-                    initialEvent = (await fetchInitialEvent(this.context.client, roomId, initialEventId)) ?? undefined;
-                    if (request) request.status = "resolved";
-                } catch (error) {
-                    if (!request) throw error;
-                    logger.warn("Couldn't fetch expanded thread reply", error);
-                    request.status = "failed";
-                }
+                initialEvent = (await fetchInitialEvent(this.context.client, roomId, initialEventId)) ?? undefined;
                 if (
                     this.unmounted ||
-                    (request && this.fullPageInitialEventRequest !== request) ||
                     this.roomViewStore.getRoomId() !== roomId ||
-                    this.roomViewStore.getFullPageThreadId() !== fullPageThreadId ||
                     this.roomViewStore.getInitialEventId() !== initialEventId
                 )
                     return;
-                if (request?.status === "failed") newState.fullPageThreadError = true;
             }
 
             // If we have an initial event, we want to reset the event pixel offset to ensure it ends up visible
@@ -763,34 +745,26 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             // Handle the use case of a link to a thread message
             // ie: #/room/roomId/eventId (eventId of a thread message)
             if (thread?.rootEvent && !initialEvent?.isThreadRoot) {
-                if (room && thread.id === fullPageThreadId) {
-                    void this.showFullPageThread(room, thread.id, initialEvent);
-                } else {
-                    defaultDispatcher.dispatch<ShowThreadPayload>({
-                        action: Action.ShowThread,
-                        rootEvent: thread.rootEvent,
-                        initialEvent,
-                        highlighted: this.roomViewStore.isInitialEventHighlighted(),
-                        scroll_into_view: this.roomViewStore.initialEventScrollIntoView(),
-                    });
-                }
-            } else if (this.fullPageInitialEventRequest?.status !== "failed") {
+                showThread = {
+                    action: Action.ShowThread,
+                    rootEvent: thread.rootEvent,
+                    initialEvent,
+                    highlighted: this.roomViewStore.isInitialEventHighlighted(),
+                    scrollIntoView: this.roomViewStore.initialEventScrollIntoView(),
+                };
+            } else {
                 newState.initialEventId = initialEventId;
                 newState.isInitialEventHighlighted = this.roomViewStore.isInitialEventHighlighted();
                 newState.initialEventScrollIntoView = this.roomViewStore.initialEventScrollIntoView();
             }
         }
 
-        if (
-            room &&
-            fullPageThreadId &&
-            (!this.fullPageInitialEventRequest || this.fullPageInitialEventRequest.status === "resolved")
-        ) {
-            if (getFullPageThreadCard(this.context.rightPanelStore, room.roomId, fullPageThreadId)) {
-                this.fullPageThreadCardSeen = true;
-            } else {
-                void this.showFullPageThread(room, fullPageThreadId);
-            }
+        if (roomId !== this.watchedRoomId) {
+            SettingsStore.unwatchSetting(this.roomModeWatcher);
+            this.watchedRoomId = roomId ?? undefined;
+            this.roomModeWatcher = roomId
+                ? SettingsStore.watchSetting("RoomView.mode", roomId, this.onRoomViewModeChanged)
+                : undefined;
         }
 
         // Add watchers for each of the settings we just looked up
@@ -870,16 +844,16 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
 
         if (
             room &&
-            this.getMainSplitContentType(room) !== MainSplitContentType.Timeline &&
-            this.getMainSplitContentType(room) !== MainSplitContentType.Thread &&
+            !isChatMainSplitContentType(this.getMainSplitContentType(room)) &&
             newState.initialEventId !== this.state.initialEventId
         ) {
             // Ensure the right panel timeline is open to show the linked event
             this.context.rightPanelStore.setCard({ phase: RightPanelPhases.Timeline }, true, room.roomId);
         }
 
-        newState.fullPageThreadCard = this.getFullPageThreadCardSnapshot();
-        this.setState(newState as IRoomState);
+        this.setState(newState as IRoomState, () => {
+            if (showThread) defaultDispatcher.dispatch(showThread);
+        });
         // At this point, newState.roomId could be null (e.g. the alias might not
         // have been resolved yet) so anything called here must handle this case.
 
@@ -1084,6 +1058,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         this.context.resizeNotifier.on("isResizing", this.onIsResizing);
 
         this.settingWatchers = [
+            SettingsStore.watchSetting("feature_threads_layout", null, this.onRoomViewModeChanged),
             SettingsStore.watchSetting("layout", null, (...[, , , value]) => this.setState({ layout: value! })),
             SettingsStore.watchSetting("lowBandwidth", null, (...[, , , value]) =>
                 this.setState({ lowBandwidth: value! }),
@@ -1208,6 +1183,10 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         // cancel any pending calls to the debounced search
         this.onSearchChange.cancel();
 
+        SettingsStore.unwatchSetting(this.roomModeWatcher);
+        this.roomModeWatcher = undefined;
+        // StrictMode can remount the same instance with the same room ID.
+        this.watchedRoomId = undefined;
         for (const watcher of this.settingWatchers) {
             SettingsStore.unwatchSetting(watcher);
         }
@@ -1220,121 +1199,12 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         if (this.props.roomId) this.context.multiRoomViewStore.removeRoomViewStore(this.props.roomId);
     }
 
-    /** Preserve the snapshot reference until a card value changes, since the panel mutates its card in place. */
-    private getFullPageThreadCardSnapshot(): IRightPanelCard | null {
-        const roomId = this.roomViewStore.getRoomId();
-        const card = roomId
-            ? getFullPageThreadCard(this.context.rightPanelStore, roomId, this.roomViewStore.getFullPageThreadId())
-            : null;
-        if (!card) return null;
-        const previous = this.state.fullPageThreadCard;
-        if (previous?.phase === card.phase && !objectHasDiff(previous.state ?? {}, card.state ?? {})) return previous;
-        return { ...card, state: { ...card.state } };
-    }
-
-    /** Make the room's thread card show this thread, fetching its root if needed. */
-    private async showFullPageThread(room: Room, threadId: string, initialEvent?: MatrixEvent): Promise<void> {
-        const panel = this.context.rightPanelStore;
-        const matchingCard = getFullPageThreadCard(panel, room.roomId, threadId);
-        if (matchingCard) {
-            this.fullPageThreadCardSeen = true;
-            // A new reply link can target the card already being displayed.
-            if (
-                initialEvent &&
-                (matchingCard.state?.initialEvent !== initialEvent ||
-                    matchingCard.state?.initialEventScrollIntoView !==
-                        this.roomViewStore.initialEventScrollIntoView() ||
-                    matchingCard.state?.isInitialEventHighlighted !== this.roomViewStore.isInitialEventHighlighted())
-            ) {
-                panel.setCard(
-                    {
-                        ...matchingCard,
-                        state: {
-                            ...matchingCard.state,
-                            initialEvent,
-                            isInitialEventHighlighted: this.roomViewStore.isInitialEventHighlighted(),
-                            initialEventScrollIntoView: this.roomViewStore.initialEventScrollIntoView(),
-                        },
-                    },
-                    true,
-                    room.roomId,
-                );
-            }
-            return;
-        }
-        if (this.fullPageThreadCardSeen || this.fullPageThreadRequest?.threadId === threadId) return;
-        const request = (this.fullPageThreadRequest = { threadId });
-        let threadHeadEvent = room.findEventById(threadId);
-        try {
-            threadHeadEvent ??= (await fetchInitialEvent(this.context.client!, room.roomId, threadId)) ?? undefined;
-        } catch (error) {
-            logger.warn("Couldn't fetch expanded thread", error);
-        }
-        if (
-            this.unmounted ||
-            this.fullPageThreadRequest !== request ||
-            this.roomViewStore.getRoomId() !== room.roomId ||
-            this.roomViewStore.getFullPageThreadId() !== threadId
-        )
-            return;
-        if (!threadHeadEvent || threadHeadEvent.isRedacted()) {
-            logger.warn("Couldn't load expanded thread", threadId);
-            this.setState({ fullPageThreadError: true });
-            return;
-        }
-        panel.setCards(
-            [
-                { phase: RightPanelPhases.ThreadPanel },
-                {
-                    phase: RightPanelPhases.ThreadView,
-                    state: {
-                        threadHeadEvent,
-                        // A fresh root-only URL opens at the root; toggles reuse the matching card and its anchor.
-                        initialEvent: initialEvent ?? threadHeadEvent,
-                        isInitialEventHighlighted: initialEvent
-                            ? this.roomViewStore.isInitialEventHighlighted()
-                            : false,
-                        initialEventScrollIntoView: initialEvent
-                            ? this.roomViewStore.initialEventScrollIntoView()
-                            : true,
-                    },
-                },
-            ],
-            true,
-            room.roomId,
-        );
-        this.fullPageThreadCardSeen = true;
-    }
-
-    private onFullPageThreadClose = (): void => {
-        this.context.rightPanelStore.togglePanel(this.state.roomId ?? null);
-    };
-
-    private onFullPageThreadBackToRoom = (): void => {
-        defaultDispatcher.dispatch<ViewRoomPayload>({
-            action: Action.ViewRoom,
-            room_id: this.state.roomId,
-            metricsTrigger: undefined,
-        });
-    };
-
     private onRightPanelStoreUpdate = (): void => {
         const { roomId, room } = this.state;
-        const threadId = this.roomViewStore.getFullPageThreadId();
-        if (roomId && threadId && this.roomViewStore.getRoomId() === roomId) {
-            if (getFullPageThreadCard(this.context.rightPanelStore, roomId, threadId)) {
-                this.fullPageThreadCardSeen = true;
-            } else if (this.fullPageThreadCardSeen && this.lastFullPageThreadId === threadId) {
-                this.onFullPageThreadBackToRoom();
-                // Keep the thread mounted until navigation clears its URL. Unmounting a linked thread
-                // first would queue permalink cleanup with the old expanded destination and reopen it.
-                return;
-            }
-        }
         this.setState({
-            fullPageThreadCard: this.getFullPageThreadCardSnapshot(),
             mainSplitContentType: room ? this.getMainSplitContentType(room) : this.state.mainSplitContentType,
             showRightPanel: roomId ? this.context.rightPanelStore.isOpenForRoom(roomId) : false,
+            rightPanelPhase: roomId ? this.context.rightPanelStore.currentCardForRoom(roomId).phase : null,
         });
     };
 
@@ -1400,6 +1270,8 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                     payload.data.content.info,
                     payload.data.description || payload.data.name,
                     payload.data.threadId,
+                    payload.roomId ?? this.getRoomId(),
+                    payload.onStickerSent,
                 );
                 break;
             case "picture_snapshot": {
@@ -1678,8 +1550,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         void this.updateRoomEncrypted(room);
 
         if (
-            this.getMainSplitContentType(room) !== MainSplitContentType.Timeline &&
-            this.getMainSplitContentType(room) !== MainSplitContentType.Thread &&
+            !isChatMainSplitContentType(this.getMainSplitContentType(room)) &&
             this.context.roomNotificationStateStore.getRoomState(room).isUnread
         ) {
             // Automatically open the chat panel to make unread messages easier to discover
@@ -1773,8 +1644,6 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             },
             () => {
                 this.onRoomLoaded(room);
-                // An expanded URL can be restored before sync supplies the room needed to resolve its thread.
-                if (this.roomViewStore.getFullPageThreadId()) void this.onRoomViewStoreUpdate();
             },
         );
     };
@@ -1857,6 +1726,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
     private onMyMembership = (room: Room): void => {
         if (room.roomId === this.state.roomId) {
             this.forceUpdate();
+            this.updateMainSplitContentType();
             void this.loadMembersIfJoined(room);
             this.updatePermissions(room);
         }
@@ -1977,8 +1847,14 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         }
     };
 
-    private injectSticker(url: string, info: object, text: string, threadId: string | null): void {
-        const roomId = this.getRoomId();
+    private injectSticker(
+        url: string,
+        info: object,
+        text: string,
+        threadId: string | null,
+        roomId: string | undefined,
+        onStickerSent?: (eventId: string) => void,
+    ): void {
         if (!this.context.client || !roomId) return;
         if (this.context.client.isGuest()) {
             defaultDispatcher.dispatch({ action: "require_registration" });
@@ -1987,12 +1863,15 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
 
         ContentMessages.sharedInstance()
             .sendStickerContentToRoom(url, roomId, threadId, info, text, this.context.client)
-            .then(undefined, (error) => {
-                if (error.name === "UnknownDeviceError") {
-                    // Let the staus bar handle this
-                    return;
-                }
-            });
+            .then(
+                ({ event_id }) => onStickerSent?.(event_id),
+                (error) => {
+                    if (error.name === "UnknownDeviceError") {
+                        // Let the staus bar handle this
+                        return;
+                    }
+                },
+            );
     }
 
     private onSearch = (term: string, scope = SearchScope.Room): void => {
@@ -2835,12 +2714,22 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             );
         }
 
+        const roomViewMode = getEffectiveRoomViewMode(this.state.room.roomId);
+        // Search continues to show the timeline until dismissed.
+        const mainSplitContentType = this.state.search
+            ? MainSplitContentType.Timeline
+            : this.getMainSplitContentType(this.state.room, roomViewMode);
+        const phase = this.state.rightPanelPhase;
+        const suppressThreadPanel =
+            mainSplitContentType === MainSplitContentType.ThreadsLayout &&
+            (phase === RightPanelPhases.ThreadPanel || phase === RightPanelPhases.ThreadView);
+
         const showRightPanel =
             !this.props.hideRightPanel &&
             !isRoomEncryptionLoading &&
             this.state.room &&
             this.state.showRightPanel &&
-            this.state.mainSplitContentType !== MainSplitContentType.Thread;
+            !suppressThreadPanel;
 
         const rightPanel = showRightPanel ? (
             <RightPanel
@@ -2858,17 +2747,9 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
             mx_RoomView_timeline_rr_enabled: this.state.showReadReceipts,
         });
 
-        let { mainSplitContentType } = this.state;
-        if (this.state.search && mainSplitContentType !== MainSplitContentType.Thread) {
-            // When in the middle of a search force the main split content type to timeline
-            mainSplitContentType = MainSplitContentType.Timeline;
-        }
-
         const mainClasses = classNames("mx_RoomView", {
             mx_RoomView_inCall: Boolean(activeCall),
-            mx_RoomView_immersive:
-                mainSplitContentType !== MainSplitContentType.Timeline &&
-                mainSplitContentType !== MainSplitContentType.Thread,
+            mx_RoomView_immersive: !isChatMainSplitContentType(mainSplitContentType),
         });
 
         const showChatEffects = SettingsStore.getValue("showChatEffects");
@@ -2897,36 +2778,23 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                     </RoomUploadContextProvider>
                 );
                 break;
-            case MainSplitContentType.Thread: {
-                mainSplitContentClassName = "mx_MainSplit_thread";
-                const threadId = this.roomViewStore.getFullPageThreadId();
-                const card = this.state.fullPageThreadCard;
-                mainSplitBody = card ? (
-                    <RoomUploadContextProvider>
-                        <ThreadView
-                            key={threadId}
-                            fullPage
-                            room={this.state.room}
-                            mxEvent={card.state!.threadHeadEvent!}
-                            initialEvent={card.state?.initialEvent}
-                            isInitialEventHighlighted={card.state?.isInitialEventHighlighted}
-                            initialEventScrollIntoView={card.state?.initialEventScrollIntoView}
-                            resizeNotifier={this.context.resizeNotifier}
-                            permalinkCreator={this.permalinkCreator}
-                            e2eStatus={this.state.e2eStatus}
-                            onClose={this.onFullPageThreadClose}
-                        />
-                    </RoomUploadContextProvider>
-                ) : this.state.fullPageThreadError ? (
-                    <div className="mx_RoomView_threadError">
-                        <Text as="p">{_t("threads|full_page_load_error")}</Text>
-                        <Button onClick={this.onFullPageThreadBackToRoom}>{_t("threads|back_to_room")}</Button>
-                    </div>
-                ) : (
-                    <Spinner />
+            case MainSplitContentType.ThreadsLayout:
+                mainSplitContentClassName = "mx_MainSplit_threadsLayout";
+                mainSplitBody = (
+                    <RoomThreadsLayoutPane
+                        key={this.state.room.roomId}
+                        room={this.state.room}
+                        client={this.context.client}
+                        roomViewStore={this.roomViewStore}
+                        resizeNotifier={this.context.resizeNotifier}
+                        permalinkCreator={this.permalinkCreator}
+                        e2eStatus={this.state.e2eStatus}
+                        hideComposer={!showComposer}
+                        dropTarget={this.roomView.current}
+                        composerStatus={statusBarArea}
+                    />
                 );
                 break;
-            }
             case MainSplitContentType.MaximisedWidget:
                 mainSplitContentClassName = "mx_MainSplit_maximisedWidget";
                 mainSplitBody = (
@@ -2961,15 +2829,11 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         let sizeKey: string | undefined;
         let defaultSize: number | undefined;
         let analyticsRoomType: ComponentProps<typeof MainSplit>["analyticsRoomType"] = "other_room";
-        if (
-            this.state.mainSplitContentType !== MainSplitContentType.Timeline &&
-            this.state.mainSplitContentType !== MainSplitContentType.Thread
-        ) {
+        if (!isChatMainSplitContentType(mainSplitContentType)) {
             // Override defaults for video rooms where more space is needed for the chat timeline
             sizeKey = "wide";
             defaultSize = 420;
-            analyticsRoomType =
-                this.state.mainSplitContentType === MainSplitContentType.Call ? "video_room" : "maximised_widget";
+            analyticsRoomType = mainSplitContentType === MainSplitContentType.Call ? "video_room" : "maximised_widget";
         }
 
         const extraButtons: JSX.Element[] = [];
@@ -2979,7 +2843,11 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
         }
 
         return (
-            <ScopedRoomContextProvider {...this.state} roomViewStore={this.roomViewStore}>
+            <ScopedRoomContextProvider
+                {...this.state}
+                mainSplitContentType={mainSplitContentType}
+                roomViewStore={this.roomViewStore}
+            >
                 <div
                     className={mainClasses}
                     ref={this.roomView}
@@ -3003,7 +2871,15 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
                                 data-layout={this.state.layout}
                             >
                                 {!this.props.hideHeader && (
-                                    <RoomHeader room={this.state.room} extraButtons={<>{extraButtons}</>} />
+                                    <RoomHeader
+                                        room={this.state.room}
+                                        extraButtons={<>{extraButtons}</>}
+                                        roomViewMode={
+                                            !this.props.forceTimeline && isThreadsLayoutFeatureEnabled()
+                                                ? roomViewMode
+                                                : null
+                                        }
+                                    />
                                 )}
                                 {mainSplitBody}
                             </div>

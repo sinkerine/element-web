@@ -594,6 +594,37 @@ describe("ElementWidgetDriver", () => {
         });
     });
 
+    it("reports a sticker to the picker that initiated its send", async () => {
+        const onStickerSent = vi.fn();
+        const newerPicker = vi.fn();
+        const getOnStickerSent = vi.fn().mockReturnValue(onStickerSent);
+        const driver = new ElementWidgetDriver(
+            new Widget({
+                id: "stickers",
+                creatorUserId: "@alice:example.org",
+                type: WidgetType.STICKERPICKER.preferred,
+                url: "https://example.org",
+            }),
+            WidgetKind.Account,
+            false,
+            "!1:example.org",
+            getOnStickerSent,
+        );
+        const response = Promise.withResolvers<{ event_id: string }>();
+        client.sendEvent.mockReturnValue(response.promise);
+        const send = driver.sendEvent(
+            EventType.Sticker,
+            { body: "Sticker", url: "mxc://example.org/sticker", info: {} },
+            null,
+            "!1:example.org",
+        );
+        getOnStickerSent.mockReturnValue(newerPicker);
+        response.resolve({ event_id: "$sticker" });
+        await send;
+        expect(onStickerSent).toHaveBeenCalledExactlyOnceWith("$sticker");
+        expect(newerPicker).not.toHaveBeenCalled();
+    });
+
     describe("chat effects", () => {
         let driver: WidgetDriver;
         // let client: MatrixClient;

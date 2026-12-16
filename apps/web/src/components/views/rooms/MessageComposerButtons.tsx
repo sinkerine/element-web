@@ -53,6 +53,7 @@ interface IProps {
     menuPosition?: MenuProps;
     onRecordStartEndClick: () => void;
     relation?: IEventRelation;
+    onMessageSent?: (eventId: string) => void;
     setStickerPickerOpen: (isStickerPickerOpen: boolean) => void;
     showLocationButton: boolean;
     showPollsButton: boolean;
@@ -100,7 +101,7 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
             )),
             showStickersButton(props),
             voiceRecordingButton(props, narrow),
-            props.showPollsButton ? pollButton(room, props.relation) : null,
+            props.showPollsButton ? pollButton(room, props) : null,
             showLocationButton(props, room, matrixClient),
         ];
     } else {
@@ -119,7 +120,7 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
         moreButtons = [
             showStickersButton(props),
             voiceRecordingButton(props, narrow),
-            props.showPollsButton ? pollButton(room, props.relation) : null,
+            props.showPollsButton ? pollButton(room, props) : null,
             showLocationButton(props, room, matrixClient),
         ];
     }
@@ -200,13 +201,14 @@ function voiceRecordingButton(props: IProps, narrow: boolean): ReactElement | nu
     );
 }
 
-function pollButton(room: Room, relation?: IEventRelation): ReactElement {
-    return <PollButton key="polls" room={room} relation={relation} />;
+function pollButton(room: Room, { relation, onMessageSent }: IProps): ReactElement {
+    return <PollButton key="polls" room={room} relation={relation} onMessageSent={onMessageSent} />;
 }
 
 interface IPollButtonProps {
     room: Room;
     relation?: IEventRelation;
+    onMessageSent?: (eventId: string) => void;
 }
 
 class PollButton extends React.PureComponent<IPollButtonProps> {
@@ -233,6 +235,7 @@ class PollButton extends React.PureComponent<IPollButtonProps> {
                 {
                     room: this.props.room,
                     threadId,
+                    onMessageSent: this.props.onMessageSent,
                 },
                 "mx_CompoundDialog",
                 false, // isPriorityModal
@@ -265,6 +268,7 @@ function showLocationButton(props: IProps, room: Room, matrixClient: MatrixClien
             key="location"
             roomId={room.roomId}
             relation={props.relation}
+            onMessageSent={props.onMessageSent}
             sender={sender}
             menuPosition={props.menuPosition}
         />

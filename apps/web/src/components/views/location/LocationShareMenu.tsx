@@ -27,6 +27,7 @@ type Props = Omit<ILocationPickerProps, "onChoose" | "shareType"> & {
     openMenu: () => void;
     roomId: Room["roomId"];
     relation?: IEventRelation;
+    onMessageSent?: (eventId: string) => void;
 };
 
 const getEnabledShareTypes = (relation?: IEventRelation): LocationShareType[] => {
@@ -43,7 +44,15 @@ const getEnabledShareTypes = (relation?: IEventRelation): LocationShareType[] =>
     return enabledShareTypes;
 };
 
-const LocationShareMenu: React.FC<Props> = ({ menuPosition, onFinished, sender, roomId, openMenu, relation }) => {
+const LocationShareMenu: React.FC<Props> = ({
+    menuPosition,
+    onFinished,
+    sender,
+    roomId,
+    openMenu,
+    relation,
+    onMessageSent,
+}) => {
     const matrixClient = useContext(MatrixClientContext);
     const enabledShareTypes = getEnabledShareTypes(relation);
     const isLiveShareEnabled = useFeatureEnabled("feature_location_share_live");
@@ -59,8 +68,15 @@ const LocationShareMenu: React.FC<Props> = ({ menuPosition, onFinished, sender, 
 
     const onLocationSubmit =
         shareType === LocationShareType.Live
-            ? shareLiveLocation(matrixClient, roomId, displayName || userId, openMenu)
-            : shareLocation(matrixClient, roomId, shareType ?? LocationShareType.Own, relation, openMenu);
+            ? shareLiveLocation(matrixClient, roomId, displayName || userId, openMenu, onMessageSent)
+            : shareLocation(
+                  matrixClient,
+                  roomId,
+                  shareType ?? LocationShareType.Own,
+                  relation,
+                  openMenu,
+                  onMessageSent,
+              );
 
     const onLiveShareEnableSubmit = (): void => {
         void SettingsStore.setValue("feature_location_share_live", null, SettingLevel.DEVICE, true);

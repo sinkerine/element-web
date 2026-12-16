@@ -79,6 +79,7 @@ interface IProps {
     // which bypasses permission prompts as it was added explicitly by that user
     room?: Room;
     threadId?: string | null;
+    onStickerSent?: (eventId: string) => void;
     // Specifying 'fullWidth' as true will render the app tile to fill the width of the app drawer container.
     // This should be set to true when there is only one widget in the app drawer, otherwise it should be false.
     fullWidth?: boolean;
@@ -430,11 +431,15 @@ export default class AppTile extends React.Component<IProps, IState> {
     }
 
     private setupMessagingListeners(): void {
+        if (this.messaging) this.messaging.onStickerSent = this.props.onStickerSent;
         this.messaging?.on(WidgetMessagingEvent.Start, this.onMessagingStart);
         this.messaging?.on(WidgetMessagingEvent.Stop, this.onMessagingStop);
     }
 
     private stopMessagingListeners(): void {
+        if (this.messaging && this.messaging.onStickerSent === this.props.onStickerSent) {
+            this.messaging.onStickerSent = undefined;
+        }
         this.messaging?.off(WidgetMessagingEvent.Start, this.onMessagingStart);
         this.messaging?.off(WidgetMessagingEvent.Stop, this.onMessagingStop);
     }
@@ -530,6 +535,9 @@ export default class AppTile extends React.Component<IProps, IState> {
     };
 
     public componentDidUpdate(prevProps: IProps): void {
+        if (this.messaging && prevProps.onStickerSent !== this.props.onStickerSent) {
+            this.messaging.onStickerSent = this.props.onStickerSent;
+        }
         if (prevProps.app.url !== this.props.app.url) {
             this.getNewState(this.props);
             if (this.state.hasPermissionToLoad) {
@@ -577,6 +585,8 @@ export default class AppTile extends React.Component<IProps, IState> {
                 ) {
                     dis.dispatch({
                         action: "post_sticker_message",
+                        roomId: this.props.room?.roomId,
+                        onStickerSent: this.props.onStickerSent,
                         data: {
                             ...payload.data,
                             threadId: this.props.threadId,
