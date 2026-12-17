@@ -23,17 +23,27 @@ import { mkEvent, mkMessage, stubClient } from "test-utils";
 import { mkThread } from "test-utils/threads";
 import { render, waitFor } from "test-utils-rtl";
 
+import {
+    ROOM_THREADS_RAIL_DEFAULT_WIDTH,
+    ROOM_THREADS_RAIL_MAX_WIDTH,
+    ROOM_THREADS_RAIL_MIN_WIDTH,
+} from "@element-hq/web-shared-components";
+
 import { RoomThreadsLayoutViewModel } from "./RoomThreadsLayoutViewModel";
 import { Action } from "../../dispatcher/actions";
 import dis from "../../dispatcher/dispatcher";
 import { type ShowThreadPayload } from "../../dispatcher/payloads/ShowThreadPayload";
 import { NotificationLevel } from "../../stores/notifications/NotificationLevel";
 import * as unread from "../../components/views/spaces/threads-activity-centre/useUnreadThreadRooms";
+import { SettingLevel } from "../../settings/SettingLevel";
+import SettingsStore from "../../settings/SettingsStore";
+import ResizeNotifier from "../../utils/ResizeNotifier";
 
 describe("RoomThreadsLayoutViewModel", () => {
     let vm: RoomThreadsLayoutViewModel;
-    afterEach(() => {
+    afterEach(async () => {
         vm?.dispose();
+        await SettingsStore.setValue("RoomView.threadsRailWidth", null, SettingLevel.DEVICE, null);
         vi.restoreAllMocks();
     });
 
@@ -221,5 +231,37 @@ describe("RoomThreadsLayoutViewModel", () => {
         vi.mocked(room.maySendMessage).mockReturnValue(false);
         room.emit(RoomEvent.MyMembership, room, room.getMyMembership());
         expect(vm.getSnapshot().canStartThread).toBe(false);
+    });
+
+    it("restores, clamps, persists on device, and notifies on rail width changes", async () => {
+        const resizeNotifier = new ResizeNotifier();
+        const notifySpy = vi.spyOn(resizeNotifier, "notifyLeftHandleResized");
+        const client = stubClient();
+        vi.spyOn(client, "supportsThreads").mockReturnValue(true);
+        const room = new Room("!room:test", client, client.getSafeUserId());
+        vi.spyOn(room, "createThreadsTimelineSets").mockResolvedValue(null);
+        vi.spyOn(room, "fetchRoomThreads").mockResolvedValue();
+        vi.spyOn(room, "maySendMessage").mockReturnValue(true);
+
+        vm = new RoomThreadsLayoutViewModel({ room, client, resizeNotifier });
+        expect(vm.getSnapshot().railWidth).toBe(ROOM_THREADS_RAIL_DEFAULT_WIDTH);
+
+        vm.setRailWidth(410);
+        expect(vm.getSnapshot().railWidth).toBe(410);
+        expect(SettingsStore.getValue("RoomView.threadsRailWidth")).toBe(410);
+        expect(notifySpy).toHaveBeenCalledTimes(1);
+
+        // Recreating the view model restores the device-remembered width.
+        vm.dispose();
+        vm = new RoomThreadsLayoutViewModel({ room, client, resizeNotifier });
+        expect(vm.getSnapshot().railWidth).toBe(410);
+
+        // Clamps out-of-range inputs and stored values.
+        vm.setRailWidth(9999);
+        expect(vm.getSnapshot().railWidth).toBe(ROOM_THREADS_RAIL_MAX_WIDTH);
+        expect(SettingsStore.getValue("RoomView.threadsRailWidth")).toBe(ROOM_THREADS_RAIL_MAX_WIDTH);
+
+        await SettingsStore.setValue("RoomView.threadsRailWidth", null, SettingLevel.DEVICE, 50);
+        expect(vm.getSnapshot().railWidth).toBe(ROOM_THREADS_RAIL_MIN_WIDTH);
     });
 });

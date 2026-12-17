@@ -8,8 +8,10 @@ Please see LICENSE in the repository root for full details.
 import React from "react";
 import {
     BaseViewModel,
+    clampRoomThreadsRailWidth,
     humanizeTime,
     NotificationDecoration,
+    ROOM_THREADS_RAIL_DEFAULT_WIDTH,
     type RoomThreadsLayoutSnapshot,
     type RoomThreadsLayoutViewModel as Contract,
 } from "@element-hq/web-shared-components";
@@ -39,10 +41,19 @@ import {
 } from "../../components/views/spaces/threads-activity-centre/useUnreadThreadRooms";
 import { MessagePreviewStore } from "../../stores/message-preview/MessagePreviewStore";
 import { getRoomNotifsState, RoomNotifState } from "../../RoomNotifs";
+import { SettingLevel } from "../../settings/SettingLevel";
+import SettingsStore from "../../settings/SettingsStore";
+import type ResizeNotifier from "../../utils/ResizeNotifier";
 
 interface Props {
     client: MatrixClient;
     room: Room;
+    resizeNotifier?: ResizeNotifier;
+}
+
+function readSavedRailWidth(): number {
+    const stored = SettingsStore.getValue("RoomView.threadsRailWidth");
+    return typeof stored === "number" ? clampRoomThreadsRailWidth(stored) : ROOM_THREADS_RAIL_DEFAULT_WIDTH;
 }
 
 /** Owns thread selection, root echo reconciliation and the room's live thread rail. */
@@ -62,8 +73,15 @@ export class RoomThreadsLayoutViewModel extends BaseViewModel<RoomThreadsLayoutS
             canStartThread: false,
             narrow: false,
             narrowPane: "main",
+            railWidth: readSavedRailWidth(),
         });
         const { client, room } = props;
+        const railWidthWatcherRef = SettingsStore.watchSetting(
+            "RoomView.threadsRailWidth",
+            null,
+            this.onRailWidthSettingChanged,
+        );
+        this.disposables.track(() => SettingsStore.unwatchSetting(railWidthWatcherRef));
         this.disposables.trackListener(room, ThreadEvent.New, this.refresh);
         this.disposables.trackListener(room, ThreadEvent.Update, this.refresh);
         this.disposables.trackListener(room, ThreadEvent.NewReply, this.refresh);
@@ -167,6 +185,18 @@ export class RoomThreadsLayoutViewModel extends BaseViewModel<RoomThreadsLayoutS
     /** Enter narrow mode on the current thread or root composer. */
     public setNarrow = (narrow: boolean): void => {
         if (narrow !== this.getSnapshot().narrow) this.snapshot.merge({ narrow, narrowPane: "main" });
+    };
+
+    /** Update and persist the thread rail width on this device. */
+    public setRailWidth = (width: number): void => {
+        const clamped = clampRoomThreadsRailWidth(width);
+        this.snapshot.merge({ railWidth: clamped });
+        void SettingsStore.setValue("RoomView.threadsRailWidth", null, SettingLevel.DEVICE, clamped);
+        this.props.resizeNotifier?.notifyLeftHandleResized();
+    };
+
+    private onRailWidthSettingChanged = (): void => {
+        this.snapshot.merge({ railWidth: readSavedRailWidth() });
     };
 
     /** Confirmation callback bound to the visit that rendered the root composer. */

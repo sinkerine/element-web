@@ -382,6 +382,7 @@
             "one": "1 reply",
             "other": "%(count)s replies"
         },
+        "resize_threads": "Resize threads list",
         "room_layout": "Room layout",
         "room_threads": "Room threads",
         "timeline": "Timeline"

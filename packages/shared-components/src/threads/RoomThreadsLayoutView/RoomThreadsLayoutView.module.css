@@ -27,12 +27,55 @@ Please see LICENSE in the repository root for full details.
 
 .rail {
     flex: 0 0 300px;
-    border-inline-end: 1px solid var(--cpd-color-border-subtle-primary);
+    min-width: 200px;
+    max-width: min(600px, calc(100% - 360px));
 }
 
 .layout[data-narrow="true"] .rail {
     flex: 1;
-    border: none;
+    min-width: 0;
+    max-width: none;
+}
+
+.layout[data-resizing="true"] {
+    user-select: none;
+    cursor: col-resize;
+}
+
+.resizer {
+    position: relative;
+    flex: 0 0 1px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+    display: flex;
+    justify-content: center;
+}
+
+.resizer::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -5px;
+    z-index: 10;
+}
+
+.resizerLine {
+    position: absolute;
+    inset-block: 0;
+    width: 1px;
+    pointer-events: none;
+    background: var(--cpd-color-border-subtle-primary);
+    transition:
+        background 0.15s ease-in-out,
+        width 0.15s ease-in-out;
+}
+
+.resizer:hover .resizerLine,
+.resizer:focus-visible .resizerLine,
+.resizer[data-resizing="true"] .resizerLine {
+    width: 2px;
+    background: var(--cpd-color-border-interactive-secondary);
 }
 
 .newThread,

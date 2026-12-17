@@ -47,14 +47,14 @@ export function RoomThreadsLayoutPane({
     const [vm, setViewModel] = useState<RoomThreadsLayoutViewModel>();
     useLayoutEffect(() => {
         // The model subscribes to room events in its constructor. Only create it for a committed pane.
-        const viewModel = new RoomThreadsLayoutViewModel({ client, room });
+        const viewModel = new RoomThreadsLayoutViewModel({ client, room, resizeNotifier });
         const unregister = roomViewStore.registerThreadsLayout(room.roomId);
         setViewModel(viewModel);
         return () => {
             unregister();
             viewModel.dispose();
         };
-    }, [client, room, roomViewStore]);
+    }, [client, room, roomViewStore, resizeNotifier]);
     if (!vm) return null;
     return (
         <RoomThreadsLayoutView

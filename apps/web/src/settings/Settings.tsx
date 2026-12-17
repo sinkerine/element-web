@@ -220,6 +220,7 @@ export interface Settings {
     "feature_latex_maths": IFeature;
     "feature_threads_layout": IFeature;
     "RoomView.mode": IBaseSetting<RoomViewMode | null>;
+    "RoomView.threadsRailWidth": IBaseSetting<number | null>;
     "feature_interactive_ui": IFeature;
     "feature_wysiwyg_composer": IFeature;
     "feature_mjolnir": IFeature;
@@ -504,6 +505,10 @@ export const SETTINGS: Settings = {
     },
     "RoomView.mode": {
         supportedLevels: [SettingLevel.ROOM_DEVICE],
+        default: null,
+    },
+    "RoomView.threadsRailWidth": {
+        supportedLevels: [SettingLevel.DEVICE],
         default: null,
     },
     "feature_latex_maths": {

@@ -10,7 +10,13 @@ import { act, fireEvent, render, screen, waitFor } from "@test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 import { BaseViewModel } from "../../core/viewmodel/BaseViewModel";
-import { RoomThreadsLayoutView, type RoomThreadsLayoutSnapshot } from "./RoomThreadsLayoutView";
+import {
+    ROOM_THREADS_RAIL_DEFAULT_WIDTH,
+    ROOM_THREADS_RAIL_MAX_WIDTH,
+    ROOM_THREADS_RAIL_MIN_WIDTH,
+    RoomThreadsLayoutView,
+    type RoomThreadsLayoutSnapshot,
+} from "./RoomThreadsLayoutView";
 
 class TestViewModel extends BaseViewModel<RoomThreadsLayoutSnapshot, undefined> {
     public constructor(initial: RoomThreadsLayoutSnapshot) {
@@ -21,6 +27,7 @@ class TestViewModel extends BaseViewModel<RoomThreadsLayoutSnapshot, undefined> 
     public showList = vi.fn();
     public startNewThread = vi.fn();
     public setNarrow = vi.fn();
+    public setRailWidth = vi.fn();
 }
 
 const initial: RoomThreadsLayoutSnapshot = {
@@ -30,6 +37,7 @@ const initial: RoomThreadsLayoutSnapshot = {
     canStartThread: true,
     narrow: false,
     narrowPane: "main",
+    railWidth: ROOM_THREADS_RAIL_DEFAULT_WIDTH,
 };
 
 function mount(vm: TestViewModel): void {
@@ -86,11 +94,66 @@ describe("RoomThreadsLayoutView", () => {
         expect(vm.selectThread).toHaveBeenCalledWith("a");
         act(() => vm.update({ narrow: true }));
         expect(screen.queryByRole("region", { name: "Room threads" })).toBeNull();
+        expect(screen.queryByRole("separator", { name: "Resize threads list" })).toBeNull();
         expect(screen.getByText("Thread a")).toBeVisible();
         fireEvent.click(screen.getByRole("button", { name: "Back to threads" }));
         expect(vm.showList).toHaveBeenCalledOnce();
         act(() => vm.update({ narrowPane: "list" }));
         expect(screen.queryByText("Thread a")).toBeNull();
+        expect(screen.queryByRole("separator", { name: "Resize threads list" })).toBeNull();
         expect(screen.getByRole("region", { name: "Room threads" })).toBeVisible();
+    });
+
+    it("resizes the thread rail by dragging and clamps to bounds", () => {
+        const vm = new TestViewModel(initial);
+        mount(vm);
+        const rail = screen.getByRole("region", { name: "Room threads" });
+        const separator = screen.getByRole("separator", { name: "Resize threads list" });
+
+        expect(rail).toHaveStyle({ flexBasis: `${ROOM_THREADS_RAIL_DEFAULT_WIDTH}px` });
+        expect(separator).toHaveAttribute("aria-valuenow", String(ROOM_THREADS_RAIL_DEFAULT_WIDTH));
+
+        fireEvent.pointerDown(separator, { button: 0, clientX: 300, pointerId: 1 });
+        expect(separator).toHaveAttribute("data-resizing", "true");
+
+        fireEvent.pointerMove(window, { clientX: 420 });
+        expect(rail).toHaveStyle({ flexBasis: "420px" });
+        expect(vm.setRailWidth).not.toHaveBeenCalled();
+
+        fireEvent.pointerUp(window);
+        expect(separator).not.toHaveAttribute("data-resizing");
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(420);
+
+        // Clamps above max and below min.
+        fireEvent.pointerDown(separator, { button: 0, clientX: 300, pointerId: 2 });
+        fireEvent.pointerMove(window, { clientX: 1200 });
+        fireEvent.pointerUp(window);
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(ROOM_THREADS_RAIL_MAX_WIDTH);
+
+        fireEvent.pointerDown(separator, { button: 0, clientX: 300, pointerId: 3 });
+        fireEvent.pointerMove(window, { clientX: 10 });
+        fireEvent.pointerUp(window);
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(ROOM_THREADS_RAIL_MIN_WIDTH);
+    });
+
+    it("supports keyboard resizing and double-click reset on the separator", () => {
+        const vm = new TestViewModel({ ...initial, railWidth: 320 });
+        mount(vm);
+        const separator = screen.getByRole("separator", { name: "Resize threads list" });
+
+        fireEvent.keyDown(separator, { key: "ArrowRight" });
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(336);
+
+        fireEvent.keyDown(separator, { key: "ArrowLeft", shiftKey: true });
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(272);
+
+        fireEvent.keyDown(separator, { key: "Home" });
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(ROOM_THREADS_RAIL_MIN_WIDTH);
+
+        fireEvent.keyDown(separator, { key: "End" });
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(ROOM_THREADS_RAIL_MAX_WIDTH);
+
+        fireEvent.doubleClick(separator);
+        expect(vm.setRailWidth).toHaveBeenLastCalledWith(ROOM_THREADS_RAIL_DEFAULT_WIDTH);
     });
 });

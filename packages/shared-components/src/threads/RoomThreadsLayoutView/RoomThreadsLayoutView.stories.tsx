@@ -10,7 +10,11 @@ import { type Meta, type StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
 
 import { useMockedViewModel } from "../../core/viewmodel";
-import { RoomThreadsLayoutView, type RoomThreadsLayoutSnapshot } from "./RoomThreadsLayoutView";
+import {
+    ROOM_THREADS_RAIL_DEFAULT_WIDTH,
+    RoomThreadsLayoutView,
+    type RoomThreadsLayoutSnapshot,
+} from "./RoomThreadsLayoutView";
 
 function Example({ empty = false }: { empty?: boolean }): JSX.Element {
     const vm = useMockedViewModel<RoomThreadsLayoutSnapshot, typeof actions>(
@@ -34,6 +38,7 @@ function Example({ empty = false }: { empty?: boolean }): JSX.Element {
             selectedThreadId: null,
             narrow: false,
             narrowPane: "main",
+            railWidth: ROOM_THREADS_RAIL_DEFAULT_WIDTH,
         },
         actions,
     );
@@ -45,7 +50,7 @@ function Example({ empty = false }: { empty?: boolean }): JSX.Element {
         />
     );
 }
-const actions = { selectThread: fn(), startNewThread: fn(), showList: fn(), setNarrow: fn() };
+const actions = { selectThread: fn(), startNewThread: fn(), showList: fn(), setNarrow: fn(), setRailWidth: fn() };
 const meta = { title: "Threads/Room layout", component: Example, tags: ["!snapshot"] } satisfies Meta<typeof Example>;
 // Storybook requires a default metadata export.
 export default meta;
