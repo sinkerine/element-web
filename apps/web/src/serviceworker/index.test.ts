@@ -62,6 +62,10 @@ describe("serviceworker", () => {
 
     /** Stands in for the tab which the service worker asks for the user ID and device ID. */
     const tab = {
+        // A different tab for each test, as the module reuses a tab's access token for a while.
+        get id(): string {
+            return `client-${homeserverCount}`;
+        },
         postMessage: vi.fn(({ responseKey }: { responseKey: string }) => {
             emit("message", {
                 data: { responseKey, userId: USER_ID, deviceId: DEVICE_ID, homeserver, ...tabReplyOverrides },
@@ -113,7 +117,7 @@ describe("serviceworker", () => {
         let responded: Promise<Response> | undefined;
         emit("fetch", {
             request: { method: "GET", url: mediaUrl },
-            clientId: "client-1",
+            clientId: tab.id,
             respondWith: (response: Promise<Response>) => {
                 responded = response;
             },
@@ -190,6 +194,29 @@ describe("serviceworker", () => {
 
         expect(url).toEqual(`${homeserver}/_matrix/client/v1/media/download/example.com/abc123`);
         expect(init).toEqual({ headers: { Authorization: `Bearer plain_text_token` } });
+    });
+
+    it("reads the access token once for several media requests from the same tab", async () => {
+        await persistTokens(undefined, { accessToken: "plain_text_token" });
+
+        await interceptMediaRequest();
+        const { init } = await interceptMediaRequest();
+
+        expect(tab.postMessage).toHaveBeenCalledTimes(1);
+        expect(init).toEqual({ headers: { Authorization: `Bearer plain_text_token` } });
+    });
+
+    it("reads the access token again and retries when the reused token is rejected", async () => {
+        await persistTokens(undefined, { accessToken: "old_token" });
+        await interceptMediaRequest();
+
+        await persistTokens(undefined, { accessToken: "new_token" });
+        fetchSpy.mockImplementationOnce(async () => new Response("", { status: 401 }));
+        const { url, init } = await interceptMediaRequest();
+
+        expect(tab.postMessage).toHaveBeenCalledTimes(2);
+        expect(url).toEqual(`${homeserver}/_matrix/client/v1/media/download/example.com/abc123`);
+        expect(init).toEqual({ headers: { Authorization: `Bearer new_token` } });
     });
 
     it("passes the request through unauthenticated when the tab has no logged-in session", async () => {

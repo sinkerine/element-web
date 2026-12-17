@@ -20,6 +20,39 @@ const serverSupportMap: {
     };
 } = {};
 
+interface AuthData {
+    accessToken: string;
+    homeserver: string;
+}
+
+/**
+ * How long a tab's decrypted access token is reused for. Reading it means a message round-trip to the tab, two
+ * IndexedDB reads and a decryption, which would otherwise run for every avatar on screen.
+ */
+const AUTH_CACHE_TTL_MS = 60 * 1000;
+
+/**
+ * Recently read access tokens, keyed by the ID of the tab they were read for. The promise is stored so that the many
+ * media requests a tab makes at once share one lookup.
+ */
+const authCache = new Map<string, { expiresAt: number; auth: Promise<AuthData> }>();
+
+function getCachedAuthData(client: Client): Promise<AuthData> {
+    const now = Date.now();
+    for (const [id, entry] of authCache) {
+        if (entry.expiresAt <= now) authCache.delete(id);
+    }
+
+    const cached = authCache.get(client.id);
+    if (cached) return cached.auth;
+
+    const auth = getAuthData(client);
+    authCache.set(client.id, { expiresAt: now + AUTH_CACHE_TTL_MS, auth });
+    // Never reuse a failed lookup: the tab may log in, or its storage may become readable, at any moment.
+    auth.catch(() => authCache.delete(client.id));
+    return auth;
+}
+
 self.addEventListener("install", (event) => {
     // We skipWaiting() to update the service worker more frequently, particularly in development environments.
     event.waitUntil(self.skipWaiting());
@@ -87,20 +120,23 @@ self.addEventListener("fetch", (event) => {
     // later on we need to proxy the request through if it turns out the server doesn't support authentication.
     event.respondWith(
         (async (): Promise<Response> => {
-            let auth: { accessToken?: string; homeserver: string } | undefined;
+            let auth: AuthData | undefined;
+            let client: Client | undefined;
             try {
                 // Figure out which homeserver we're communicating with
                 const csApi = url.origin;
 
                 // Add jitter to reduce request spam, particularly to `/versions` on initial page load
-                await new Promise<void>((resolve) => setTimeout(() => resolve(), Math.random() * 10));
+                if (!serverSupportMap[csApi]) {
+                    await new Promise<void>((resolve) => setTimeout(() => resolve(), Math.random() * 10));
+                }
 
                 // Locate the access token and homeserver url
-                const client = await self.clients.get(event.clientId);
+                client = await self.clients.get(event.clientId);
                 if (!client) {
                     throw new Error("No client found for request");
                 }
-                auth = await getAuthData(client);
+                auth = await getCachedAuthData(client);
 
                 // Is this request actually going to the homeserver?
                 const isRequestToHomeServer = url.origin === new URL(auth.homeserver).origin;
@@ -124,7 +160,18 @@ self.addEventListener("fetch", (event) => {
             // Add authentication and send the request. We add authentication even if MSC3916 endpoints aren't
             // being used to ensure patches like this work:
             // https://github.com/matrix-org/synapse/commit/2390b66bf0ec3ff5ffb0c7333f3c9b239eeb92bb
-            return fetch(url, fetchConfigForToken(auth?.accessToken));
+            const response = await fetch(url, fetchConfigForToken(auth?.accessToken));
+            if (response.status !== 401 || !auth || !client) return response;
+
+            // The reused token may have been refreshed or revoked since we read it, so read it again and retry once.
+            authCache.delete(client.id);
+            try {
+                auth = await getCachedAuthData(client);
+            } catch (err) {
+                console.error("SW: Error re-reading access token after 401.", err);
+                return response;
+            }
+            return fetch(url, fetchConfigForToken(auth.accessToken));
         })(),
     );
 });
@@ -148,7 +195,7 @@ async function tryUpdateServerSupportMap(clientApiUrl: string, accessToken?: str
     );
 }
 
-async function getAuthData(client: Client): Promise<{ accessToken: string; homeserver: string }> {
+async function getAuthData(client: Client): Promise<AuthData> {
     // Access tokens are encrypted at rest, so while we can grab the "access token", we'll need to do work to get the
     // real thing.
     // idbLoad is untyped; a token persisted with a pickle key is an encrypted payload, and one
