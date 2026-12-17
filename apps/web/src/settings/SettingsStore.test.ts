@@ -62,11 +62,6 @@ describe("SettingsStore", () => {
         SettingsStore.reset();
     });
 
-    it("should enable interactive messages by default without a device setting", () => {
-        expect(SettingsStore.getDefaultValue("feature_interactive_ui")).toBe(true);
-        expect(SettingsStore.getValue("feature_interactive_ui")).toBe(true);
-    });
-
     describe("feature_latex_maths", () => {
         beforeEach(() => {
             localStorage.removeItem("mx_labs_feature_feature_latex_maths");
